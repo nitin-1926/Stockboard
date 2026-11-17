@@ -1,0 +1,27 @@
+{
+  "_comment": "Hand-written from the Kite Connect /quote/ohlc shape, wrapped like kite-market-ltp.json. Not a live capture.",
+  "structuredContent": {
+    "data": {
+      "NSE:AAAA": {
+        "instrument_token": 5102297,
+        "last_price": 2024.15,
+        "ohlc": { "open": 2001, "high": 2030.5, "low": 1998.2, "close": 1987.4 }
+      },
+      "NSE:BBBB": {
+        "instrument_token": 55967,
+        "last_price": 2078.3,
+        "ohlc": { "open": 0, "high": 0, "low": 0, "close": 0 }
+      },
+      "NSE:CCCC": {
+        "instrument_token": 12345,
+        "last_price": 99.5
+      }
+    },
+    "meta": {
+      "missing_instruments": ["NSE:NOPE"],
+      "partial": true,
+      "requested_count": 4,
+      "returned_count": 3
+    }
+  }
+}

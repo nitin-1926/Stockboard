@@ -7,8 +7,9 @@ import margins from "../__fixtures__/kite-portfolio-margins.json";
 import positions from "../__fixtures__/kite-portfolio-positions.json";
 import profile from "../__fixtures__/kite-portfolio-profile.json";
 import ltp from "../__fixtures__/kite-market-ltp.json";
+import ohlc from "../__fixtures__/kite-market-ohlc.json";
 import type { ToolCaller } from "../client";
-import { getHoldings, getLtp, getMargins, getPositions, getProfile, getTodayTrades, kiteCall } from "./tools";
+import { getHoldings, getMargins, getOhlc, getPositions, getProfile, getTodayTrades, kiteCall } from "./tools";
 
 const sc = (f: { structuredContent?: unknown }) => structuredClone(f.structuredContent) as Record<string, unknown>;
 const caller = (byMode: Record<string, unknown>) =>
@@ -85,11 +86,10 @@ describe("Kite tools", () => {
     await expect(getTodayTrades(caller({ "orders:all_trades": t }))).rejects.toThrow(/orders:all_trades: schema drift/);
   });
 
-  it("margins, profile and ltp parse", async () => {
+  it("margins and profile parse", async () => {
     const call = caller({
       "portfolio:margins": sc(margins),
       "portfolio:profile": sc(profile),
-      "market:ltp": sc(ltp),
     });
     expect((await getMargins(call)).equity).toEqual({
       enabled: true,
@@ -101,8 +101,34 @@ describe("Kite tools", () => {
       utilised: -980.99,
     });
     expect(await getProfile(call)).toEqual({ userId: "SCZ481", broker: "ZERODHA" });
-    expect(await getLtp(call, ["NSE:AAAA", "NSE:BBBB"])).toEqual({ "NSE:AAAA": 2024.15, "NSE:BBBB": 2078.3 });
-    expect(await getLtp(call, [])).toEqual({});
+  });
+
+  it("ohlc → price + previous close; zero or missing close reads as null; unknown symbols absent", async () => {
+    const call = caller({ "market:ohlc": sc(ohlc) });
+    expect(await getOhlc(call, ["NSE:AAAA", "NSE:BBBB", "NSE:CCCC", "NSE:NOPE"])).toEqual({
+      "NSE:AAAA": { price: 2024.15, prevClose: 1987.4 },
+      "NSE:BBBB": { price: 2078.3, prevClose: null },
+      "NSE:CCCC": { price: 99.5, prevClose: null },
+    });
+    expect(call).toHaveBeenCalledWith("market", { mode: "ohlc", instruments: ["NSE:AAAA", "NSE:BBBB", "NSE:CCCC", "NSE:NOPE"] });
+    expect(await getOhlc(call, [])).toEqual({});
+    expect(call).toHaveBeenCalledOnce();
+    // The live-captured ltp payload (same envelope, no ohlc block) still parses: price, null close.
+    expect(await getOhlc(caller({ "market:ohlc": sc(ltp) }), ["NSE:AAAA"])).toEqual({
+      "NSE:AAAA": { price: 2024.15, prevClose: null },
+      "NSE:BBBB": { price: 2078.3, prevClose: null },
+    });
+  });
+
+  it("ohlc pages instruments at 500 per call; a row without last_price is schema drift", async () => {
+    const call = vi.fn<ToolCaller>(async (_t, args) => ({
+      data: Object.fromEntries((args.instruments as string[]).map((k) => [k, { last_price: 1, ohlc: { close: 2 } }])),
+    }));
+    const keys = Array.from({ length: 501 }, (_, i) => `NSE:S${i}`);
+    expect(Object.keys(await getOhlc(call, keys))).toHaveLength(501);
+    expect(call.mock.calls.map((c) => (c[1].instruments as string[]).length)).toEqual([500, 1]);
+    const bad = caller({ "market:ohlc": { data: { "NSE:X": { ohlc: { close: 1 } } } } });
+    await expect(getOhlc(bad, ["NSE:X"])).rejects.toThrow(/market:ohlc: schema drift/);
   });
 
   it("allowlist rejects writes and session logout without any call", () => {

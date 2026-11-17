@@ -217,15 +217,24 @@ export async function getProfile(call: ToolCaller) {
   return { userId: p.user_id, broker: p.broker };
 }
 
-const ltpSchema = z.object({ data: z.record(str, z.object({ last_price: num })) });
+// Kite Connect OHLC: `ohlc.close` is the previous session's close. Not yet seen live through the
+// MCP, so everything past last_price is optional and a missing or zero close reads as null.
+const ohlcSchema = z.object({
+  data: z.record(str, z.object({ last_price: num, ohlc: z.object({ close: num.nullish() }).nullish() })),
+});
 
-/** `EXCH:SYMBOL` → last price. Instruments Kite doesn't know are simply absent. */
-export async function getLtp(call: ToolCaller, instruments: string[]): Promise<Record<string, number>> {
-  const out: Record<string, number> = {};
+export type KiteQuote = { price: number; prevClose: number | null };
+
+/** `EXCH:SYMBOL` → last price + previous session close. Instruments Kite doesn't know are simply absent. */
+export async function getOhlc(call: ToolCaller, instruments: string[]): Promise<Record<string, KiteQuote>> {
+  const out: Record<string, KiteQuote> = {};
   for (let i = 0; i < instruments.length; i += PAGE) {
     const args = { instruments: instruments.slice(i, i + PAGE) };
-    const r = parse(ltpSchema, await kiteCall(call, "market", "ltp", args), "market", "ltp");
-    for (const [k, v] of Object.entries(r.data)) out[k] = v.last_price;
+    const r = parse(ohlcSchema, await kiteCall(call, "market", "ohlc", args), "market", "ohlc");
+    for (const [k, v] of Object.entries(r.data)) {
+      const close = v.ohlc?.close;
+      out[k] = { price: v.last_price, prevClose: close != null && close > 0 ? close : null };
+    }
   }
   return out;
 }
