@@ -1,0 +1,10 @@
+{
+  "name": "stockboard-cron",
+  "main": "index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": { "APP_URL": "https://stockboard.nitingupta.xyz" },
+  // CRON_SECRET is a Worker secret: `npx wrangler secret put CRON_SECRET` (same value as Vercel's).
+  "observability": { "enabled": true }
+}
