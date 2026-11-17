@@ -1,6 +1,6 @@
 # 0010. On-demand price freshness on page render, Kite LTP fallback
 
-- Status: Accepted (amends [0006](0006-prices-from-db-yahoo-primary.md): "page renders do no market I/O")
+- Status: Accepted (amends [0006](0006-prices-from-db-yahoo-primary.md): "page renders do no market I/O"); amended by [0011](0011-kite-primary-prices-and-self-heal.md): Kite OHLC is now the primary IN source and the Kite LTP fallback is removed
 - Date: 2026-11-13
 
 ## Context
