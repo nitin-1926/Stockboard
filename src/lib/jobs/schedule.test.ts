@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMarketOpen, isStale } from "./schedule";
+import { dueJobs, isMarketOpen, isStale } from "./schedule";
 
 const at = (iso: string) => new Date(iso);
 
@@ -61,5 +61,22 @@ describe("isStale", () => {
     // 60 min grace: a 04:47 success covers the 04:45 slot until 05:45, the 04:55 slot makes it stale.
     expect(isStale("prices-intraday", at("2026-11-11T04:47:00Z"), at("2026-11-11T05:45:00Z"))).toBe(false);
     expect(isStale("prices-intraday", at("2026-11-11T04:47:00Z"), at("2026-11-11T05:55:00Z"))).toBe(true);
+  });
+});
+
+describe("dueJobs (5-minute tick)", () => {
+  it("08:00 IST runs the Kite login only", () => {
+    expect(dueJobs(at("2026-11-17T02:30:05Z"))).toEqual(["kite-login"]);
+  });
+  it("09:30 IST runs the hourly sync and the 5-minute prices", () => {
+    expect(dueJobs(at("2026-11-17T04:00:20Z")).sort()).toEqual(["kite-sync", "prices-intraday"]);
+  });
+  it("a slot is picked by exactly one tick", () => {
+    expect(dueJobs(at("2026-11-17T03:49:59Z"))).toEqual(["prices-intraday"]); // 03:45 slot
+    expect(dueJobs(at("2026-11-17T03:50:00Z"))).toEqual(["prices-intraday"]); // 03:50 slot
+    expect(dueJobs(at("2026-11-17T02:35:00Z"))).toEqual([]); // 02:30 already taken by the previous tick
+  });
+  it("nothing runs on weekends", () => {
+    expect(dueJobs(at("2026-11-21T04:00:00Z"))).toEqual([]);
   });
 });
