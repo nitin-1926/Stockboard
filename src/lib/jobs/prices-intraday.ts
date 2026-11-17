@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { holdingSnapshots, instruments, targets, watchItems } from "@/db/schema";
 import { replay } from "@/lib/ledger/lots";
 import { loadLedger } from "@/lib/ledger/queries";
-import { kiteLtp } from "@/lib/market/live";
+import { kiteQuotes } from "@/lib/market/live";
 import { refreshLatest } from "@/lib/market/prices";
 import type { Market } from "@/lib/returns/types";
 import { latestSnapshotRunIds } from "@/lib/views/holdings";
@@ -46,7 +46,7 @@ export async function trackedInstruments(market: Market, { only }: Scope = {}) {
   return only ? rows.filter((r) => only.includes(r.id)) : rows;
 }
 
-/** Every ~15 min: refresh price_latest for each OPEN market's tracked set (Yahoo spark; Kite LTP fallback for IN). */
+/** Every ~15 min: refresh price_latest for each OPEN market's tracked set (Kite OHLC first for IN, then Yahoo spark). */
 export async function pricesIntraday(now = new Date(), scope: Scope = {}): Promise<JobResult> {
   const counts: JobResult["counts"] = {};
   const closed: string[] = [];
@@ -56,7 +56,7 @@ export async function pricesIntraday(now = new Date(), scope: Scope = {}): Promi
       continue;
     }
     const list = await trackedInstruments(m, scope);
-    const r = await refreshLatest(list, { fallback: kiteLtp });
+    const r = await refreshLatest(list, { primary: kiteQuotes });
     for (const [k, v] of Object.entries(r)) counts[`${m}_${k}`] = v;
   }
   if (closed.length) counts.skipped = closed.join(", ");

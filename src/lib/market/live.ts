@@ -1,17 +1,19 @@
 // On-demand price freshness for page renders (supplements the cron in docs/adr/0006 / 0008).
 // A view calls ensureFresh(instruments) before reading price_latest: anything stale in an
-// OPEN market is refreshed (Yahoo, Kite LTP fallback for IN), bounded by a time budget so
-// the page never waits long. Closed markets do nothing: the last close stands.
+// OPEN market is refreshed (Kite OHLC first for IN, then Yahoo; docs/adr/0011), bounded by a
+// time budget so the page never waits long. Closed markets do nothing: the last close stands.
+// While NSE is open a render also self-heals the Kite session/sync in after() (no cron needed).
 import { createHash } from "node:crypto";
 import { inArray, sql } from "drizzle-orm";
 import { after } from "next/server";
 import { db } from "@/db";
 import { type instruments, priceLatest, settings } from "@/db/schema";
-import { getConnection } from "@/lib/brokers/connections";
+import { type ConnectionStatus, getConnection } from "@/lib/brokers/connections";
+import { lastCompletedAt, runJob } from "@/lib/jobs/handler";
 import { isMarketOpen } from "@/lib/jobs/schedule";
 import { withKite } from "@/lib/mcp/kite/auth";
-import { getLtp } from "@/lib/mcp/kite/tools";
-import { type QuoteFallback, refreshLatest } from "./prices";
+import { getOhlc } from "@/lib/mcp/kite/tools";
+import { type QuoteSource, refreshLatest } from "./prices";
 
 type Instrument = typeof instruments.$inferSelect;
 
@@ -25,19 +27,25 @@ export function marketStatus(now = new Date()): MarketStatus {
 const kiteKey = (i: Instrument) => `${i.exchange}:${i.brokerSymbol}`;
 
 /**
- * QuoteFallback for IN instruments Yahoo could not price: Kite LTP keyed "NSE:INFY".
- * Not connected / token expired → empty map without a network call. Never throws.
+ * Primary QuoteSource for IN instruments: one Kite `market ohlc` call keyed "NSE:INFY" (last price
+ * + previous session close). Not connected / token expired → empty map without a network call,
+ * and Yahoo prices everything. Never throws.
  */
-export const kiteLtp: QuoteFallback = async (list) => {
+export const kiteQuotes: QuoteSource = async (list) => {
   const inList = list.filter((i) => i.market === "IN");
   if (!inList.length) return new Map();
   try {
     const c = await getConnection("kite");
     if (c.status !== "connected" || (c.tokenExpiresAt && c.tokenExpiresAt.getTime() <= Date.now())) return new Map();
-    const ltp = await withKite((call) => getLtp(call, inList.map(kiteKey)));
-    return new Map(inList.flatMap((i): [string, number][] => (ltp[kiteKey(i)] > 0 ? [[i.id, ltp[kiteKey(i)]]] : [])));
+    const q = await withKite((call) => getOhlc(call, inList.map(kiteKey)));
+    return new Map(
+      inList.flatMap((i) => {
+        const v = q[kiteKey(i)];
+        return v && v.price > 0 ? [[i.id, v] as const] : [];
+      }),
+    );
   } catch (e) {
-    console.error("[live] kite ltp fallback failed:", e instanceof Error ? e.message : e);
+    console.error("[live] kite quotes failed:", e instanceof Error ? e.message : e);
     return new Map();
   }
 };
@@ -51,18 +59,18 @@ export type FreshStatus = "closed" | "fresh" | "recent" | "refreshed" | "pending
 const inflight = new Map<string, Promise<FreshStatus>>();
 
 /**
- * Atomic claim on a settings row keyed by the set: succeeds only if no refresh of this set
- * started in the last GUARD_MS (DB clock), so parallel serverless instances don't stampede Yahoo.
+ * Atomic claim on a settings row: succeeds only if nobody claimed `key` in the last `ms`
+ * (DB clock), so parallel serverless instances don't stampede Yahoo/Kite.
  * ponytail: one settings row per distinct set (a few: holdings, watchlist); prune if sets churn.
  */
-async function claim(key: string): Promise<boolean> {
+async function claim(key: string, ms = GUARD_MS): Promise<boolean> {
   const rows = await db
     .insert(settings)
     .values({ key, value: {} })
     .onConflictDoUpdate({
       target: settings.key,
       set: { updatedAt: sql`now()` },
-      setWhere: sql`${settings.updatedAt} < now() - make_interval(secs => ${GUARD_MS / 1000})`,
+      setWhere: sql`${settings.updatedAt} < now() - make_interval(secs => ${ms / 1000})`,
     })
     .returning({ key: settings.key });
   return rows.length > 0;
@@ -82,7 +90,7 @@ async function refreshStale(open: Instrument[], key: string, maxAgeMs: number, n
   const stale = open.filter((i) => (asOf.get(i.id) ?? 0) < now.getTime() - maxAgeMs);
   if (!stale.length) return "fresh";
   if (!(await claim(key))) return "recent";
-  await refreshLatest(stale, { fallback: kiteLtp });
+  await refreshLatest(stale, { primary: kiteQuotes });
   return "refreshed";
 }
 
@@ -99,6 +107,7 @@ export async function ensureFresh(
   // price_unavailable = definitive Yahoo 404: retrying per render only burns the budget.
   const open = list.filter((i) => !i.priceUnavailable && isMarketOpen(i.market, now));
   if (!open.length) return "closed";
+  if (open.some((i) => i.market === "IN")) scheduleKiteHeal(now);
   const key = `live_prices:${createHash("sha1")
     .update(open.map((i) => i.id).sort().join(","))
     .digest("hex")
@@ -121,4 +130,72 @@ export async function ensureFresh(
     }
   }
   return status;
+}
+
+/** A failed login is retried at most this often (across instances, via the settings claim). */
+const LOGIN_RETRY_MS = 15 * 60_000;
+const SYNC_RETRY_MS = 10 * 60_000;
+/** A kite-sync older than this during NSE hours is re-run. */
+const SYNC_MAX_AGE_MS = 60 * 60_000;
+
+export type KiteHealState = Pick<ConnectionStatus, "status" | "tokenExpiresAt" | "credentialsSet"> & {
+  /** finished_at of the newest completed kite-login / kite-sync run. */
+  lastLoginAt: Date | null;
+  lastSyncAt: Date | null;
+};
+
+/** Today's 06:00 IST (00:30 UTC), when Zerodha ends every Kite session. */
+function sessionReset(now: Date): number {
+  const ist = new Date(now.getTime() + 330 * 60_000);
+  return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) + 30 * 60_000;
+}
+
+/**
+ * Which Kite job a render during NSE hours should start, if any. The session is usable when it is
+ * connected, its token unexpired, and something proved it after today's 06:00 IST reset (a completed
+ * login, or a completed sync: a manual OAuth reconnect leaves no login row, the next sync proves it).
+ * Unusable → kite-login (which chains kite-sync); usable but the sync is over an hour old → kite-sync.
+ */
+export function kiteHealAction(s: KiteHealState, now: Date): "kite-login" | "kite-sync" | null {
+  if (!isMarketOpen("IN", now) || !s.credentialsSet) return null;
+  const reset = sessionReset(now);
+  const sinceReset = (d: Date | null) => d != null && d.getTime() >= reset;
+  const usable =
+    s.status === "connected" &&
+    !(s.tokenExpiresAt && s.tokenExpiresAt.getTime() <= now.getTime()) &&
+    (sinceReset(s.lastLoginAt) || sinceReset(s.lastSyncAt));
+  if (!usable) return "kite-login";
+  if (!s.lastSyncAt || s.lastSyncAt.getTime() < now.getTime() - SYNC_MAX_AGE_MS) return "kite-sync";
+  return null;
+}
+
+const HEAL_RETRY_MS = { "kite-login": LOGIN_RETRY_MS, "kite-sync": SYNC_RETRY_MS } as const;
+let healing: Promise<void> | undefined;
+
+async function healKite(now: Date) {
+  const [conn, lastLoginAt, lastSyncAt] = await Promise.all([
+    getConnection("kite"),
+    lastCompletedAt("kite-login"),
+    lastCompletedAt("kite-sync"),
+  ]);
+  const job = kiteHealAction({ ...conn, lastLoginAt, lastSyncAt }, now);
+  if (!job || !(await claim(`kite_heal:${job}`, HEAL_RETRY_MS[job]))) return;
+  // Lazy: registry → prices-intraday → this module.
+  const { registry } = await import("@/lib/jobs/registry");
+  const r = await runJob(job, registry[job]); // overlap guard + sync_runs row
+  console.info(`[live] kite self-heal ${job}: ${r.status}`);
+}
+
+/** Runs healKite after the response (shared per process). Outside a request: skipped. Never throws. */
+function scheduleKiteHeal(now: Date) {
+  try {
+    after(
+      () =>
+        (healing ??= healKite(now)
+          .catch((e) => console.error("[live] kite self-heal failed:", e instanceof Error ? e.message : e))
+          .finally(() => (healing = undefined))),
+    );
+  } catch {
+    // Not in a request scope (scripts, jobs): nobody is looking, the cron covers it.
+  }
 }

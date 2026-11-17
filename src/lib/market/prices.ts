@@ -22,6 +22,10 @@ type Instrument = typeof instruments.$inferSelect;
 export type QuoteFallback = (instruments: Instrument[]) => Promise<Map<string, number>>;
 const noFallback: QuoteFallback = async () => new Map();
 
+/** Quote source asked BEFORE Yahoo (Kite for IN, docs/adr/0011). instrumentId → price + previous close. */
+export type QuoteSource = (instruments: Instrument[]) => Promise<Map<string, { price: number; prevClose: number | null }>>;
+const noPrimary: QuoteSource = async () => new Map();
+
 /** 429 after retries, or 401/403 (Yahoo turning away datacenter IPs): stop calling Yahoo this run. */
 const blocked = (e: unknown) =>
   e instanceof YahooRateLimited || (e instanceof YahooError && (e.status === 401 || e.status === 403));
@@ -29,26 +33,28 @@ const blocked = (e: unknown) =>
 const num = (x: number) => String(Number(x.toFixed(6)));
 const usable = (p: number | undefined | null): p is number => typeof p === "number" && Number.isFinite(p) && p > 0;
 
-export type RefreshResult = { yahoo: number; fallback: number; unavailable: number; kept: number };
+export type RefreshResult = { primary: number; yahoo: number; fallback: number; unavailable: number; kept: number };
 
 /**
- * Refresh price_latest. Yahoo spark batch first; symbols missing from the batch get a
- * per-symbol chart call to tell "unknown symbol" (definitive 404) from a transient gap.
- * Anything Yahoo could not price goes to `fallback`. Instruments nobody priced keep their
- * last stored price; price_unavailable is set only on a definitive 404 that fallback also missed.
+ * Refresh price_latest. `primary` first (instruments it prices skip Yahoo), then the Yahoo
+ * spark batch; symbols missing from the batch get a per-symbol chart call to tell "unknown
+ * symbol" (definitive 404) from a transient gap. Anything still unpriced goes to `fallback`.
+ * Instruments nobody priced keep their last stored price; price_unavailable is set only on a
+ * definitive 404 that fallback also missed.
  */
 export async function refreshLatest(
   list: Instrument[],
-  { fallback = noFallback }: { fallback?: QuoteFallback } = {},
+  { primary = noPrimary, fallback = noFallback }: { primary?: QuoteSource; fallback?: QuoteFallback } = {},
 ): Promise<RefreshResult> {
   const now = new Date();
+  const first = new Map([...(await primary(list))].filter(([, q]) => usable(q.price)));
   const priced = new Map<string, { price: number; time: Date; prevClose: number | null }>();
   const notFound = new Set<string>();
-  const bySymbol = new Map(list.map((i) => [yahooSymbolFor(i), i]));
+  const bySymbol = new Map(list.filter((i) => !first.has(i.id)).map((i) => [yahooSymbolFor(i), i]));
 
   let limited = false;
   try {
-    const quotes = await spark([...bySymbol.keys()]);
+    const quotes = bySymbol.size ? await spark([...bySymbol.keys()]) : new Map();
     for (const [sym, q] of quotes) {
       const i = bySymbol.get(sym);
       if (i) priced.set(i.id, { price: q.price, time: q.time ?? now, prevClose: q.prevClose });
@@ -71,10 +77,18 @@ export async function refreshLatest(
     }
   }
 
-  const missing = list.filter((i) => !priced.has(i.id));
+  const missing = list.filter((i) => !first.has(i.id) && !priced.has(i.id));
   const fb = missing.length ? await fallback(missing) : new Map<string, number>();
 
   const rows = [
+    // No as-of in Kite's OHLC: stamped now. A null prevClose keeps the stored one (upsert below).
+    ...[...first].map(([id, q]) => ({
+      instrumentId: id,
+      price: num(q.price),
+      asOf: now,
+      source: "mcp" as const,
+      prevClose: usable(q.prevClose) ? num(q.prevClose) : null,
+    })),
     ...[...priced].map(([id, q]) => ({
       instrumentId: id,
       price: num(q.price),
@@ -84,7 +98,7 @@ export async function refreshLatest(
     })),
     // LTP carries no previous close: null here, and the upsert keeps the stored one.
     ...[...fb]
-      .filter(([id, p]) => usable(p) && !priced.has(id))
+      .filter(([id, p]) => usable(p) && !priced.has(id) && !first.has(id))
       .map(([id, p]) => ({ instrumentId: id, price: num(p), asOf: now, source: "mcp" as const, prevClose: null })),
   ];
   if (rows.length) {
@@ -111,8 +125,9 @@ export async function refreshLatest(
     await db.update(instruments).set({ priceUnavailable: true }).where(inArray(instruments.id, unavailable));
   }
   return {
+    primary: first.size,
     yahoo: priced.size,
-    fallback: rows.length - priced.size,
+    fallback: rows.length - first.size - priced.size,
     unavailable: unavailable.length,
     kept: list.length - rows.length - unavailable.length,
   };

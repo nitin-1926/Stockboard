@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, max, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { syncRuns } from "@/db/schema";
 import type { JobFn, JobResult } from "./registry";
@@ -115,13 +115,27 @@ export async function lastRun(job: string) {
   return row ?? null;
 }
 
+/** finished_at of the newest completed run of `job`, or null if it never completed. */
+export async function lastCompletedAt(job: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ at: max(syncRuns.finishedAt) })
+    .from(syncRuns)
+    .where(and(eq(syncRuns.job, job), eq(syncRuns.status, "completed")));
+  return row?.at ?? null;
+}
+
+/** Bearer CRON_SECRET check shared by the cron routes: a Response to return on failure, else null. */
+export function cronAuthError(req: Request): Response | null {
+  const secret = process.env.CRON_SECRET ?? "";
+  if (secret.length < MIN_SECRET_LENGTH) return json({ ok: false, error: "misconfigured" }, 500);
+  if (!bearerMatches(req.headers.get("authorization"), secret)) return json({ ok: false, error: "unauthorized" }, 401);
+  return null;
+}
+
 export function createCronHandler(registry: Record<string, JobFn>) {
   async function POST(req: Request, ctx: { params: Promise<{ job: string }> }) {
-    const secret = process.env.CRON_SECRET ?? "";
-    if (secret.length < MIN_SECRET_LENGTH) return json({ ok: false, error: "misconfigured" }, 500);
-    if (!bearerMatches(req.headers.get("authorization"), secret)) {
-      return json({ ok: false, error: "unauthorized" }, 401);
-    }
+    const denied = cronAuthError(req);
+    if (denied) return denied;
 
     const { job } = await ctx.params;
     const run = Object.hasOwn(registry, job) ? registry[job] : undefined;
