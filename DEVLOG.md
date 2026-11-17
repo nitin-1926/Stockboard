@@ -68,6 +68,32 @@ New entries go at the **top** of the Log section (reverse chronological).
 
 ## Log
 
+### 2026-11-17 — Cron moves to a Cloudflare Worker tick (GitHub schedules were unreliable)
+
+- Type: fix
+- Scope: `workers/cron/` (new), `src/app/api/cron/tick/route.ts` (new), `src/lib/jobs/{schedule,handler}.ts` + test, `.github/workflows/cron-*.yml` (schedules removed), `.github/workflows/keepalive.yml` (deleted), ADR 0012 (supersedes 0008)
+- Correction from owner: "a lot of difference in numbers in my Kite app and in this app. Is it not syncing regularly and properly?"
+
+Reasoning / RCA / research:
+    - Measured from sync_runs and `gh run list`: 13-17 Nov, ~9 price runs and ~10 Kite syncs instead of ~75 and ~9 per trading day; runs landed hours late (Monday's 08:00 IST login at 15:29 IST, Tuesday's never). GitHub documents scheduled workflows as best-effort; nothing in the repo can fix that.
+    - The Worker only ticks every 5 minutes; the app picks due jobs from `SCHEDULES` (single source of truth, also used for staleness). Jobs run in `after()` so the Worker gets a fast 202 and a slow headless login can't time it out.
+    - Rejected: Vercel Hobby cron (daily only), cron-job.org (schedule in a web UI), per-job Cloudflare triggers (free-plan trigger cap, duplicated schedule).
+    - The 17:00 IST kite-sync retry is now a real slot instead of grace.
+
+### 2026-11-17 — Kite OHLC is the primary IN price source; renders self-heal the Kite session
+
+- Type: fix
+- Scope: `src/lib/mcp/kite/tools.ts` (`getOhlc`, `getLtp` removed), `src/lib/market/prices.ts` (`refreshLatest` `primary`), `src/lib/market/live.ts` (`kiteQuotes`, `kiteHealAction`, self-heal; `kiteLtp` removed), `src/lib/jobs/{prices-intraday,handler}.ts`, tests, `src/lib/mcp/__fixtures__/kite-market-ohlc.json`, `docs/adr/0011-…`, `docs/adr/0010-…` (status)
+- Owner report: the dashboard's numbers disagree with the Kite app.
+
+Reasoning / RCA / research:
+    - Checked on live data 2026-11-17: Yahoo's NSE daily series has no bar for Mon 2026-11-16 (11-13 → 11-17), so `prevCloseBefore()` returned Friday's close and Day's P&L was off by 1-5% on 13 of 31 holdings. Yahoo LTPs also lag Kite. Root cause is the data source, not our math: Kite's `ohlc.close` is the previous session close from the same feed the owner compares against.
+    - Second cause: GitHub's scheduler ran late or not at all, so kite-login never ran that morning, the session (reset 06:00 IST) was dead and no kite-sync ran. 0010's Kite LTP fallback could not help without a session, and only covered Yahoo misses anyway. kiteLtp removed rather than kept as a second fallback: same session, same server, strictly less data than OHLC.
+    - Self-heal hangs off `ensureFresh` because a page view during NSE hours is the one trigger that reliably exists. Decision is a pure function (`kiteHealAction`) so it is tested without a DB; jobs go through `runJob` for the overlap guard and sync_runs rows; a `settings` claim throttles (login 15 min, sync 10 min) across instances.
+    - Deviation from the brief: "session fresh since 06:00 IST" accepts a completed kite-sync as well as a kite-login, since a manual OAuth reconnect leaves no kite-login row and a headless login over it could mark a working connection `login_failed`. Also skipped when no Kite credentials are stored (a login could only fail).
+    - Rejected: Yahoo `quoteSummary` `regularMarketPreviousClose` (still Yahoo, extra crumb endpoint, no fix for lag or the session); scraping Google Finance (no API, fragile, still no session fix).
+    - Unverified: the OHLC payload is hand-written from Kite Connect docs (no live MCP capture from here). The parser requires only `last_price`; a missing/zero `ohlc.close` is null and keeps the stored previous close. The real ltp capture is reused as a tolerance test.
+
 ### 2026-11-13 — Tests no longer leak fake holdings into the live dashboard
 
 - Type: fix
