@@ -1,6 +1,6 @@
 # 0008. Cron in GitHub Actions, tracked in sync_runs
 
-- Status: Accepted
+- Status: Superseded by [0012](0012-cron-cloudflare-tick.md)
 - Date: 2026-11-11
 
 ## Context
