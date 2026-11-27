@@ -120,14 +120,15 @@ const alphaCell = (alpha: Alpha[], market: "IN" | "US"): Value => {
   return a.status === "ok" ? a.alpha : a.status; // "pending" | "na"
 };
 
-export function bucketsSheet(v: BucketsView, inputs: Pick<BucketsInputs, "members" | "instruments">): Sheet {
+export function bucketsSheet(v: BucketsView, inputs: Pick<BucketsInputs, "members" | "instruments" | "follows">): Sheet {
   const members = (id: string) =>
     [
-      ...new Set(
-        inputs.members
+      ...new Set([
+        ...inputs.members
           .filter((m) => m.bucketId === id)
           .map((m) => `${inputs.instruments[m.instrumentId]?.symbol ?? "?"}${m.kind === "watch_item" ? " (paper)" : ""}`),
-      ),
+        ...(inputs.follows ?? []).filter((f) => f.bucketId === id).map((f) => inputs.instruments[f.instrumentId]?.symbol ?? "?"),
+      ]),
     ]
       .sort()
       .join(", ");
