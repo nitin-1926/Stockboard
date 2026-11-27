@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2Icon, PencilIcon, PlusIcon, SearchIcon, Settings2Icon, Trash2Icon, XIcon } from "lucide-react";
+import { ChartLineIcon, Loader2Icon, PencilIcon, PlusIcon, SearchIcon, Settings2Icon, Trash2Icon, XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useActionState, useEffect, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
@@ -20,15 +20,19 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { BucketColor } from "@/db/schema/buckets";
+import type { SearchHit } from "@/lib/market/search";
 import { PAPER_NOTIONAL_INR } from "@/lib/returns/aggregate";
 import { cn } from "@/lib/utils";
 import type { LotOption, WatchOption } from "@/lib/views/buckets";
+import { AddSymbol } from "../watchlist/controls";
 import {
   addMemberAction,
   archiveBucketAction,
   type BucketFormResult,
   createBucketAction,
+  followStocksAction,
   removeMemberAction,
+  unfollowAction,
   updateBucketAction,
 } from "./actions";
 
@@ -149,7 +153,7 @@ export function CreateBucket() {
   );
 }
 
-/** "Manage": add members, edit (creator or owner), delete (owner). Renders nothing when none apply. */
+/** "Manage": add stocks or members, edit (creator or owner), delete (owner). Renders nothing when none apply. */
 export function BucketMenu({
   bucket,
   canEdit,
@@ -164,6 +168,7 @@ export function BucketMenu({
 }) {
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [following, setFollowing] = useState(false);
   const [archiving, startArchive] = useTransition();
   if (!canEdit && !canArchive && !members) return null;
   return (
@@ -177,10 +182,16 @@ export function BucketMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-44">
           {members && (
-            <DropdownMenuItem onSelect={() => setAdding(true)}>
-              <PlusIcon aria-hidden />
-              Add members
-            </DropdownMenuItem>
+            <>
+              <DropdownMenuItem onSelect={() => setFollowing(true)}>
+                <ChartLineIcon aria-hidden />
+                Add stocks
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setAdding(true)}>
+                <PlusIcon aria-hidden />
+                Add members
+              </DropdownMenuItem>
+            </>
           )}
           {canEdit && (
             <DropdownMenuItem onSelect={() => setEditing(true)}>
@@ -214,7 +225,113 @@ export function BucketMenu({
         </DialogContent>
       </Dialog>
       {members && <AddMembers bucketId={bucket.id} lots={members.lots} watch={members.watch} open={adding} onOpenChange={setAdding} />}
+      {members && <AddStocks bucketId={bucket.id} open={following} onOpenChange={setFollowing} />}
     </>
+  );
+}
+
+const ticker = (h: SearchHit) => h.symbol.replace(/\.(NS|BO)$/, "");
+
+/**
+ * Follow stocks: every trade in them, past and future, counts in the bucket. Pick several
+ * from the symbol search, then add them in one go. Same trigger modes as AddMembers.
+ */
+export function AddStocks({
+  bucketId,
+  open,
+  onOpenChange,
+  children,
+}: {
+  bucketId: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children?: ReactNode;
+}) {
+  const [own, setOwn] = useState(false);
+  const [picked, setPicked] = useState<SearchHit[]>([]);
+  const [status, setStatus] = useState<{ error: boolean; text: string } | null>(null);
+  const [pending, start] = useTransition();
+
+  function submit() {
+    start(async () => {
+      const r = await followStocksAction(bucketId, picked.map((h) => h.symbol));
+      if ("error" in r) return setStatus({ error: true, text: r.error });
+      setPicked([]);
+      const parts = [
+        r.added.length > 0 && `Added ${r.added.join(", ")}.`,
+        r.existing.length > 0 && `Already here: ${r.existing.join(", ")}.`,
+        r.failed.length > 0 && `Not found: ${r.failed.join(", ")}.`,
+      ];
+      setStatus({ error: r.failed.length > 0, text: parts.filter(Boolean).join(" ") });
+    });
+  }
+
+  return (
+    <Dialog
+      open={open ?? own}
+      onOpenChange={(o) => {
+        (onOpenChange ?? setOwn)(o);
+        if (!o) {
+          setPicked([]);
+          setStatus(null);
+        }
+      }}
+    >
+      {children && <DialogTrigger asChild>{children}</DialogTrigger>}
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Add stocks</DialogTitle>
+          <DialogDescription>Every buy and sell of these counts here, past and future.</DialogDescription>
+        </DialogHeader>
+        <AddSymbol onPick={(h) => setPicked((p) => (p.some((x) => x.symbol === h.symbol) ? p : [...p, h]))} />
+        {picked.length > 0 && (
+          <ul aria-label="Picked stocks" className="flex flex-wrap gap-1.5">
+            {picked.map((h) => (
+              <li key={h.symbol} className="inline-flex items-center rounded-md border pl-2.5 text-xs font-medium">
+                <span title={`${h.name}, ${h.exchange}`}>{ticker(h)}</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-10 text-faint hover:text-foreground md:size-7"
+                  aria-label={`Drop ${ticker(h)}`}
+                  onClick={() => setPicked((p) => p.filter((x) => x.symbol !== h.symbol))}
+                >
+                  <XIcon aria-hidden />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p role="status" className={cn("min-h-4 text-xs", status?.error ? "text-destructive" : "text-muted-foreground")}>
+          {status?.text}
+        </p>
+        <DialogFooter>
+          <Button size="lg" disabled={!picked.length || pending} onClick={submit}>
+            {pending && <Loader2Icon className="animate-spin motion-reduce:animate-none" aria-hidden />}
+            {picked.length > 1 ? `Add ${picked.length} stocks` : "Add stock"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function Unfollow({ bucketId, instrumentId, symbol }: { bucketId: string; instrumentId: string; symbol: string }) {
+  const [pending, start] = useTransition();
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-10 text-faint hover:text-foreground md:size-7"
+      aria-label={`Remove ${symbol} from this bucket`}
+      disabled={pending}
+      onClick={() => {
+        if (window.confirm(`Remove ${symbol} from this bucket? Its trades stop counting here. The trades themselves stay.`))
+          start(() => unfollowAction(bucketId, instrumentId));
+      }}
+    >
+      {pending ? <Loader2Icon className="animate-spin motion-reduce:animate-none" aria-hidden /> : <XIcon aria-hidden />}
+    </Button>
   );
 }
 

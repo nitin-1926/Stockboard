@@ -5,29 +5,54 @@ import { Suspense } from "react";
 import { BenchmarkChart } from "@/components/charts/benchmark-chart";
 import { BucketSwatch } from "@/components/chip";
 import { EmptyState } from "@/components/empty-state";
-import { Dash, Delta, formatDate, formatMoney, Money, Percent } from "@/components/money";
+import {
+  type Ccy,
+  Dash,
+  Delta,
+  formatDate,
+  formatMoney,
+  formatQty,
+  Money,
+} from "@/components/money";
 import { Panel, PanelHeader, Stat, Tag, Ticker } from "@/components/panel";
 import { type Column, DataTable } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { type BucketChart, type BucketDetail, getBucketDetailView } from "@/lib/views/buckets";
-import { AddMembers, BucketMenu, RemoveMember } from "../controls";
+import {
+  type BucketChart,
+  type BucketDetail,
+  getBucketDetailView,
+} from "@/lib/views/buckets";
+import {
+  AddMembers,
+  AddStocks,
+  BucketMenu,
+  RemoveMember,
+  Unfollow,
+} from "../controls";
 import { AlphaFigure, headline, XirrFigure } from "../figures";
 
 type Member = {
   id: string;
-  kind: "real" | "paper";
   instrumentId: string;
   symbol: string;
   name: string;
+  currency: Ccy;
   since: string;
-  sold: boolean;
-  weight: number | null;
+  status: "Holding" | "Sold" | "Paper";
+  /** Absent: hidden amounts; null: not applicable (paper). */
+  qty?: number | null;
+  avgCost: number | null;
+  valueInr?: number | null;
+  pnlInr?: number | null;
   returnPct: number | null;
   skipped: string | null;
   canRemove: boolean;
   label: string;
 };
+
+type Figure = { inr?: number; pct: number | null };
+type ActivityRow = BucketDetail["activity"][number];
 
 export default function BucketPage({ params }: PageProps<"/buckets/[id]">) {
   return (
@@ -37,16 +62,28 @@ export default function BucketPage({ params }: PageProps<"/buckets/[id]">) {
   );
 }
 
-async function Bucket({ params }: { params: PageProps<"/buckets/[id]">["params"] }) {
+async function Bucket({
+  params,
+}: {
+  params: PageProps<"/buckets/[id]">["params"];
+}) {
   const { id } = await params;
   const b = await getBucketDetailView(id);
   if (!b) notFound();
-  const empty = b.realMembers.length === 0 && b.paperMembers.length === 0;
+  const empty =
+    b.realMembers.length === 0 &&
+    b.paperMembers.length === 0 &&
+    b.followed.length === 0;
+  const hasMoney =
+    b.real.count + b.real.unpriced > 0 || b.paperMembers.length > 0;
 
   return (
     <div className="flex flex-col gap-8">
       <div className="flex flex-col gap-1">
-        <Link href="/buckets" className="inline-flex min-h-10 w-fit items-center text-xs text-faint hover:text-foreground md:min-h-0">
+        <Link
+          href="/buckets"
+          className="inline-flex min-h-10 w-fit items-center text-xs text-faint hover:text-foreground md:min-h-0"
+        >
           Buckets
         </Link>
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
@@ -55,10 +92,17 @@ async function Bucket({ params }: { params: PageProps<"/buckets/[id]">["params"]
               <BucketSwatch color={b.color} className="size-3" />
               <span className="min-w-0 break-words">{b.name}</span>
             </h1>
-            {b.description && <p className="max-w-prose text-xs text-faint">{b.description}</p>}
+            {b.description && (
+              <p className="max-w-prose text-xs text-faint">{b.description}</p>
+            )}
           </div>
           <BucketMenu
-            bucket={{ id: b.id, name: b.name, description: b.description, color: b.color }}
+            bucket={{
+              id: b.id,
+              name: b.name,
+              description: b.description,
+              color: b.color,
+            }}
             canEdit={b.canEdit}
             canArchive={b.canArchive}
             members={b.canAddMember ? b.options : null}
@@ -73,29 +117,53 @@ async function Bucket({ params }: { params: PageProps<"/buckets/[id]">["params"]
           className="flex-row items-center gap-3 py-6"
           action={
             b.canAddMember && (
-              <AddMembers bucketId={b.id} lots={b.options.lots} watch={b.options.watch}>
-                <Button className="ml-auto h-10 md:h-8">
-                  <PlusIcon aria-hidden />
-                  Add members
-                </Button>
-              </AddMembers>
+              <div className="ml-auto flex gap-2">
+                <AddMembers
+                  bucketId={b.id}
+                  lots={b.options.lots}
+                  watch={b.options.watch}
+                >
+                  <Button variant="outline" className="h-10 md:h-8">
+                    Add members
+                  </Button>
+                </AddMembers>
+                <AddStocks bucketId={b.id}>
+                  <Button className="h-10 md:h-8">
+                    <PlusIcon aria-hidden />
+                    Add stocks
+                  </Button>
+                </AddStocks>
+              </div>
             )
           }
         />
       ) : (
         <>
-          <Summary b={b} />
+          {hasMoney && <Summary b={b} />}
+          {b.followed.length > 0 && <Stocks b={b} />}
           {b.chart && <ChartPanel chart={b.chart} />}
           <Members b={b} />
+          {b.activity.length > 0 && <Activity b={b} />}
         </>
       )}
     </div>
   );
 }
 
+/** INR with its % beside it; % only for hide-amounts viewers. */
+function PnlFigure({ f, hidden }: { f: Figure; hidden: boolean }) {
+  if (hidden) return <Delta value={f.pct} />;
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-2">
+      <Delta value={f.inr} kind="money" />
+      <Delta value={f.pct} className="text-xs font-medium" />
+    </span>
+  );
+}
+
 function Summary({ b }: { b: BucketDetail }) {
   const r = b.real;
-  const hasReal = b.realMembers.length > 0;
+  const hasReal = r.count + r.unpriced > 0;
   const hidden = b.amountsHidden;
   const h = headline(b);
   return (
@@ -111,17 +179,31 @@ function Summary({ b }: { b: BucketDetail }) {
             </Stat>
           </>
         )}
-        <Stat label={hasReal ? "Return" : "Paper return"}>
-          <Delta value={h.returnPct} />
-        </Stat>
+        {hasReal ? (
+          <>
+            <Stat label="Realised">
+              <PnlFigure f={b.realized} hidden={hidden} />
+            </Stat>
+            <Stat label="Unrealised">
+              <PnlFigure f={b.unrealized} hidden={hidden} />
+            </Stat>
+            {!hidden && !!r.dividendsNetInr && (
+              <Stat label="Dividends">
+                <Money value={r.dividendsNetInr} />
+              </Stat>
+            )}
+            <Stat label="Total P&L">
+              <PnlFigure f={b.total} hidden={hidden} />
+            </Stat>
+          </>
+        ) : (
+          <Stat label="Paper return">
+            <Delta value={h.returnPct} />
+          </Stat>
+        )}
         <Stat label="XIRR">
           <XirrFigure {...h} />
         </Stat>
-        {hasReal && (
-          <Stat label="Realized">
-            {hidden ? <Percent value={r.realizedPct} decimals={1} /> : <Delta value={r.realizedInr} kind="money" />}
-          </Stat>
-        )}
         {b.alpha.map((a) => (
           <Stat key={a.market} label={`Alpha vs ${a.label}`}>
             <AlphaFigure a={a} />
@@ -137,12 +219,49 @@ function Summary({ b }: { b: BucketDetail }) {
   );
 }
 
+function Stocks({ b }: { b: BucketDetail }) {
+  return (
+    <section aria-labelledby="stocks" className="flex flex-col gap-3">
+      <h2 id="stocks" className="text-sm font-semibold">
+        Stocks{" "}
+        <span className="num font-normal text-faint">{b.followed.length}</span>
+      </h2>
+      <ul className="flex flex-wrap gap-1.5">
+        {b.followed.map((f) => (
+          <li
+            key={f.instrumentId}
+            className="inline-flex items-center rounded-md border bg-card text-xs"
+          >
+            <Link
+              href={`/symbol/${f.instrumentId}`}
+              title={f.name}
+              className={`inline-flex min-h-10 items-center pl-2.5 font-semibold tracking-[0.01em] hover:text-brand md:min-h-7 ${f.canUnfollow ? "" : "pr-2.5"}`}
+            >
+              {f.symbol}
+            </Link>
+            {f.canUnfollow && (
+              <Unfollow
+                bucketId={b.id}
+                instrumentId={f.instrumentId}
+                symbol={f.symbol}
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function chartSummary(c: BucketChart) {
   const first = c.points[0];
   const last = c.points.at(-1)!;
-  const fmt = (v: number) => (c.normalized ? v.toFixed(1) : formatMoney(v, "INR"));
+  const fmt = (v: number) =>
+    c.normalized ? v.toFixed(1) : formatMoney(v, "INR");
   const own = `From ${formatDate(first.date)} to ${formatDate(last.date)}, this bucket went from ${fmt(first.portfolio)} to ${fmt(last.portfolio)}.`;
-  return c.benchmarkPending ? own : `${own} The same cash flows in ${c.benchmarkLabel} would be ${fmt(last.benchmark ?? 0)}.`;
+  return c.benchmarkPending
+    ? own
+    : `${own} The same cash flows in ${c.benchmarkLabel} would be ${fmt(last.benchmark ?? 0)}.`;
 }
 
 function ChartPanel({ chart }: { chart: BucketChart }) {
@@ -154,32 +273,63 @@ function ChartPanel({ chart }: { chart: BucketChart }) {
           This bucket
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="w-3 border-t-[1.5px] border-dashed border-faint" />
+          <span
+            aria-hidden
+            className="w-3 border-t-[1.5px] border-dashed border-faint"
+          />
           {chart.benchmarkLabel}
-          {chart.benchmarkPending && <span className="text-faint">pending</span>}
+          {chart.benchmarkPending && (
+            <span className="text-faint">pending</span>
+          )}
         </span>
         {chart.normalized && <span className="text-faint">per ₹100</span>}
       </PanelHeader>
       <p className="sr-only">{chartSummary(chart)}</p>
       <div className="px-2 pt-4 pb-2 sm:px-4">
-        <BenchmarkChart points={chart.points} normalized={chart.normalized} benchmarkLabel={chart.benchmarkLabel} />
+        <BenchmarkChart
+          points={chart.points}
+          normalized={chart.normalized}
+          benchmarkLabel={chart.benchmarkLabel}
+        />
       </div>
     </Panel>
   );
 }
 
+const held = (status: string): Member["status"] =>
+  status === "sold" ? "Sold" : "Holding";
+
+/** Followed stocks (one row each, all their lots), then explicit lots, then paper. */
 function members(b: BucketDetail): Member[] {
-  // ponytail: weight needs INR value, which hide-amounts redacts; blank for those viewers until the view computes it.
-  const total = b.realMembers.reduce((s, m) => s + (m.status === "sold" ? 0 : (m.valueInr ?? 0)), 0);
-  const real: Member[] = b.realMembers.map((m) => ({
-    id: m.id,
-    kind: "real",
+  const stocks: Member[] = b.stocks.map((m) => ({
+    id: `stock:${m.instrumentId}`,
     instrumentId: m.instrumentId,
     symbol: m.symbol,
     name: m.name,
+    currency: m.currency,
+    since: m.since,
+    status: held(m.status),
+    qty: m.openQty,
+    avgCost: m.avgCost,
+    valueInr: m.valueInr,
+    pnlInr: m.pnlInr,
+    returnPct: m.returnPct,
+    skipped: null,
+    canRemove: false,
+    label: m.symbol,
+  }));
+  const lots: Member[] = b.realMembers.map((m) => ({
+    id: m.id,
+    instrumentId: m.instrumentId,
+    symbol: m.symbol,
+    name: m.name,
+    currency: m.currency,
     since: m.boughtOn,
-    sold: m.status === "sold",
-    weight: m.status !== "sold" && m.valueInr != null && total > 0 ? m.valueInr / total : null,
+    status: held(m.status),
+    qty: m.openQty,
+    avgCost: m.buyPrice,
+    valueInr: m.valueInr,
+    pnlInr: m.pnlInr,
     returnPct: m.returnPct,
     skipped: null,
     canRemove: m.canRemove,
@@ -187,55 +337,131 @@ function members(b: BucketDetail): Member[] {
   }));
   const paper: Member[] = b.paperMembers.map((m) => ({
     id: m.id,
-    kind: "paper",
     instrumentId: m.instrumentId,
     symbol: m.symbol,
     name: m.name,
+    currency: m.currency,
     since: m.addedOn,
-    sold: false,
-    weight: null,
+    status: "Paper",
+    qty: null,
+    avgCost: null,
+    valueInr: null,
+    pnlInr: null,
     returnPct: m.skipped ? null : m.returnPct,
     skipped: m.skipped,
     canRemove: m.canRemove,
     label: `${m.symbol} (paper)`,
   }));
-  return [...real, ...paper];
+  return [...stocks, ...lots, ...paper];
 }
 
-function KindTag({ m }: { m: Member }) {
+function Pnl({ m, hidden }: { m: Member; hidden: boolean }) {
+  if (m.skipped) return <Dash label={`Not counted: ${m.skipped}`} />;
+  if (hidden || m.status === "Paper") return <Delta value={m.returnPct} />;
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <Tag>{m.kind === "real" ? "Real" : "Paper"}</Tag>
-      {m.sold && <span className="text-xs text-faint">sold</span>}
+    <span className="inline-flex flex-col items-end">
+      <Delta value={m.pnlInr} kind="money" />
+      <Delta value={m.returnPct} className="text-xs" />
     </span>
+  );
+}
+
+function InstrumentLink({
+  id,
+  symbol,
+  name,
+}: {
+  id: string;
+  symbol: string;
+  name: string;
+}) {
+  return (
+    <Link
+      href={`/symbol/${id}`}
+      className="block w-fit max-w-64 underline-offset-4 hover:[&>span>span:first-child]:underline"
+    >
+      <Ticker symbol={symbol} name={name} />
+    </Link>
   );
 }
 
 function Members({ b }: { b: BucketDetail }) {
   const rows = members(b);
+  if (!rows.length) return null;
+  const hidden = b.amountsHidden;
   const removable = rows.some((m) => m.canRemove);
-  const ret = (m: Member) => (m.skipped ? <Dash label={`Not counted: ${m.skipped}`} /> : <Delta value={m.returnPct} />);
-  const remove = (m: Member) => (m.canRemove ? <RemoveMember bucketId={b.id} memberId={m.id} label={m.label} /> : null);
+  const remove = (m: Member) =>
+    m.canRemove ? (
+      <RemoveMember bucketId={b.id} memberId={m.id} label={m.label} />
+    ) : null;
+  const num = (c: Omit<Column<Member>, "align">): Column<Member> => ({
+    ...c,
+    align: "right",
+  });
   const columns: Column<Member>[] = [
     {
       key: "symbol",
       header: "Instrument",
       cell: (m) => (
-        <Link href={`/symbol/${m.instrumentId}`} className="block w-fit max-w-64 underline-offset-4 hover:[&>span>span:first-child]:underline">
-          <Ticker symbol={m.symbol} name={m.name} />
-        </Link>
+        <InstrumentLink id={m.instrumentId} symbol={m.symbol} name={m.name} />
       ),
     },
-    { key: "kind", header: "Kind", cell: (m) => <KindTag m={m} /> },
-    { key: "since", header: "Since", cell: (m) => <span className="num whitespace-nowrap text-faint">{formatDate(m.since)}</span> },
-    ...(b.amountsHidden ? [] : [{ key: "weight", header: "Weight", align: "right", cell: (m) => <Percent value={m.weight} decimals={1} /> } satisfies Column<Member>]),
-    { key: "return", header: "Return", align: "right", cell: ret },
-    ...(removable ? [{ key: "remove", header: "", className: "w-10", cell: remove } satisfies Column<Member>] : []),
+    { key: "status", header: "Status", cell: (m) => <Tag>{m.status}</Tag> },
+    {
+      key: "since",
+      header: "Since",
+      cell: (m) => (
+        <span className="num whitespace-nowrap text-faint">
+          {formatDate(m.since)}
+        </span>
+      ),
+    },
+    ...(hidden
+      ? []
+      : [
+          num({
+            key: "qty",
+            header: "Qty",
+            cell: (m) => (m.qty == null ? <Dash /> : formatQty(m.qty)),
+          }),
+        ]),
+    num({
+      key: "avg",
+      header: "Avg cost",
+      cell: (m) => (
+        <Money value={m.avgCost} currency={m.currency} decimals={2} />
+      ),
+    }),
+    ...(hidden
+      ? []
+      : [
+          num({
+            key: "value",
+            header: "Current",
+            cell: (m) => <Money value={m.valueInr} className="font-medium" />,
+          }),
+        ]),
+    num({
+      key: "pnl",
+      header: "P&L",
+      cell: (m) => <Pnl m={m} hidden={hidden} />,
+    }),
+    ...(removable
+      ? [
+          {
+            key: "remove",
+            header: "",
+            className: "w-10",
+            cell: remove,
+          } satisfies Column<Member>,
+        ]
+      : []),
   ];
   return (
     <section aria-labelledby="members" className="flex flex-col gap-3">
       <h2 id="members" className="text-sm font-semibold">
-        Members <span className="num font-normal text-faint">{rows.length}</span>
+        Members{" "}
+        <span className="num font-normal text-faint">{rows.length}</span>
       </h2>
       <DataTable
         caption="Members"
@@ -246,17 +472,29 @@ function Members({ b }: { b: BucketDetail }) {
         hrefFor={() => `/buckets/${b.id}`}
         mobileRow={(m) => (
           <div className="flex items-center gap-1 py-3 pr-1 pl-4">
-            <Link href={`/symbol/${m.instrumentId}`} className="flex min-w-0 flex-1 flex-col gap-1">
+            <Link
+              href={`/symbol/${m.instrumentId}`}
+              className="flex min-w-0 flex-1 flex-col gap-1"
+            >
               <span className="flex items-baseline justify-between gap-3">
-                <span className="text-[13px] font-semibold tracking-[0.01em]">{m.symbol}</span>
-                <span className="text-[13px] font-medium">{ret(m)}</span>
+                <span className="text-[13px] font-semibold tracking-[0.01em]">
+                  {m.symbol}
+                </span>
+                <span className="text-[13px] font-medium">
+                  {m.skipped || hidden || m.status === "Paper" ? (
+                    <Pnl m={m} hidden={hidden} />
+                  ) : (
+                    <Delta value={m.pnlInr} kind="money" />
+                  )}
+                </span>
               </span>
               <span className="flex items-baseline justify-between gap-3 text-xs text-faint">
                 <span>
-                  {m.kind === "real" ? "Real" : "Paper"}, {formatDate(m.since)}
-                  {m.sold && ", sold"}
+                  {m.status}, {formatDate(m.since)}
                 </span>
-                {m.weight != null && <Percent value={m.weight} decimals={1} />}
+                {!hidden && m.status === "Holding" && m.valueInr != null && (
+                  <Money value={m.valueInr} />
+                )}
               </span>
             </Link>
             {remove(m)}
@@ -265,7 +503,9 @@ function Members({ b }: { b: BucketDetail }) {
         footer={
           b.real.unpriced > 0 && (
             <p className="text-xs text-faint">
-              {b.real.unpriced} unpriced {b.real.unpriced === 1 ? "lot is" : "lots are"} left out of the totals.
+              {b.real.unpriced} unpriced{" "}
+              {b.real.unpriced === 1 ? "lot is" : "lots are"} left out of the
+              totals.
             </p>
           )
         }
@@ -274,9 +514,152 @@ function Members({ b }: { b: BucketDetail }) {
   );
 }
 
+function SideTag({ side }: { side: ActivityRow["side"] }) {
+  return (
+    <Tag
+      tone={side === "opening" ? "neutral" : side}
+      className="w-16 justify-center"
+    >
+      {side === "buy" ? "Buy" : side === "sell" ? "Sell" : "Opening"}
+    </Tag>
+  );
+}
+
+/** Sells only: realised INR with its %, or % alone for hide-amounts viewers. */
+function Realised({ a, hidden }: { a: ActivityRow; hidden: boolean }) {
+  if (a.side !== "sell") return null;
+  if (hidden) return <Delta value={a.realizedPct} />;
+  return (
+    <span className="inline-flex flex-col items-end">
+      <Delta value={a.realizedInr} kind="money" />
+      <Delta value={a.realizedPct} className="text-xs" />
+    </span>
+  );
+}
+
+function Activity({ b }: { b: BucketDetail }) {
+  const hidden = b.amountsHidden;
+  const num = (c: Omit<Column<ActivityRow>, "align">): Column<ActivityRow> => ({
+    ...c,
+    align: "right",
+  });
+  const columns: Column<ActivityRow>[] = [
+    {
+      key: "date",
+      header: "Date",
+      cell: (a) => (
+        <span className="num whitespace-nowrap text-muted-foreground">
+          {formatDate(a.date)}
+        </span>
+      ),
+    },
+    { key: "side", header: "Side", cell: (a) => <SideTag side={a.side} /> },
+    {
+      key: "symbol",
+      header: "Instrument",
+      cell: (a) => (
+        <InstrumentLink id={a.instrumentId} symbol={a.symbol} name={a.name} />
+      ),
+    },
+    ...(hidden
+      ? []
+      : [
+          num({
+            key: "qty",
+            header: "Qty",
+            cell: (a) => (
+              <>
+                {formatQty(a.qty ?? 0)}
+                {a.fills > 1 && (
+                  <span className="block text-[11px] text-faint">
+                    {a.fills} fills
+                  </span>
+                )}
+              </>
+            ),
+          }),
+        ]),
+    num({
+      key: "price",
+      header: "Price",
+      cell: (a) => <Money value={a.price} currency={a.currency} decimals={2} />,
+    }),
+    ...(hidden
+      ? []
+      : [
+          num({
+            key: "value",
+            header: "Value",
+            cell: (a) => (
+              <Money value={a.value} currency={a.currency} decimals={2} />
+            ),
+          }),
+        ]),
+    num({
+      key: "realised",
+      header: "Realised",
+      cell: (a) => <Realised a={a} hidden={hidden} />,
+    }),
+  ];
+  return (
+    <section aria-labelledby="activity" className="flex flex-col gap-3">
+      <h2 id="activity" className="text-sm font-semibold">
+        Activity{" "}
+        <span className="num font-normal text-faint">{b.activity.length}</span>
+      </h2>
+      <DataTable
+        caption="Activity"
+        columns={columns}
+        rows={b.activity}
+        rowKey={(a) => a.id}
+        sort={{ key: "", dir: "desc" }}
+        hrefFor={() => `/buckets/${b.id}`}
+        mobileRow={(a) => (
+          <Link
+            href={`/symbol/${a.instrumentId}`}
+            className="flex items-center justify-between gap-3 px-4 py-3"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <SideTag side={a.side} />
+              <span className="flex min-w-0 flex-col">
+                <span className="text-[13px] font-semibold tracking-[0.01em]">
+                  {a.symbol}
+                </span>
+                <span className="text-xs text-faint">{formatDate(a.date)}</span>
+              </span>
+            </span>
+            <span className="flex flex-col items-end text-right text-[13px]">
+              {a.side === "sell" ? (
+                <Realised a={a} hidden={hidden} />
+              ) : (
+                !hidden && (
+                  <Money
+                    value={a.value}
+                    currency={a.currency}
+                    decimals={2}
+                    className="font-medium"
+                  />
+                )
+              )}
+              <span className="num text-xs text-muted-foreground">
+                {a.qty != null && <>{formatQty(a.qty)} × </>}
+                <Money value={a.price} currency={a.currency} decimals={2} />
+              </span>
+            </span>
+          </Link>
+        )}
+      />
+    </section>
+  );
+}
+
 function DetailSkeleton() {
   return (
-    <div className="flex flex-col gap-8" aria-busy="true" aria-label="Loading bucket">
+    <div
+      className="flex flex-col gap-8"
+      aria-busy="true"
+      aria-label="Loading bucket"
+    >
       <div className="flex flex-col gap-2">
         <Skeleton className="h-3 w-14" />
         <Skeleton className="h-7 w-48" />

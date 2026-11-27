@@ -62,8 +62,8 @@ const MARKETS = [
   { key: "US", label: "US" },
 ] as const;
 
-/** Search-as-you-type combobox (ARIA 1.2 pattern); results grouped by market. */
-export function AddSymbol() {
+/** Search-as-you-type combobox (ARIA 1.2 pattern); results grouped by market. `onPick` replaces adding to the watchlist. */
+export function AddSymbol({ onPick }: { onPick?: (h: SearchHit) => void }) {
   const id = useId();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -100,6 +100,13 @@ export function AddSymbol() {
   }
 
   function pick(h: SearchHit) {
+    if (onPick) {
+      onPick(h);
+      setQ("");
+      setHits(null);
+      setActive(-1);
+      return;
+    }
     startAdd(async () => {
       const r = await addAction(h.symbol);
       if ("error" in r) setStatus({ error: true, text: r.error });

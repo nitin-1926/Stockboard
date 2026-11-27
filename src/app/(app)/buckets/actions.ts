@@ -2,8 +2,21 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireActor } from "@/lib/auth/access";
-import { addMember, archiveBucket, BucketError, createBucket, type MemberRef, removeMember, updateBucket } from "@/lib/buckets/actions";
+import { authorize, requireActor } from "@/lib/auth/access";
+import {
+  addMember,
+  archiveBucket,
+  BucketError,
+  createBucket,
+  followInstrument,
+  type MemberRef,
+  removeMember,
+  unfollowInstrument,
+  updateBucket,
+} from "@/lib/buckets/actions";
+import { findOrCreateInstrument } from "@/lib/market/instruments";
+import { baseSymbol, type SearchHit, searchSymbols } from "@/lib/market/search";
+import { YahooError } from "@/lib/market/yahoo";
 
 // Thin wrappers: the actor checks live in src/lib/buckets/actions.ts. Expected failures
 // come back as { error }; "Forbidden" still throws, since the UI never renders a control
@@ -80,5 +93,50 @@ export async function removeMemberAction(bucketId: string, memberId: string) {
   const actor = await requireActor();
   if (!UUID.test(bucketId) || !UUID.test(memberId)) throw new Error("Bad id");
   await removeMember(actor, memberId);
+  refresh(bucketId);
+}
+
+const MAX_FOLLOW = 20;
+export type FollowResult = { added: string[]; existing: string[]; failed: string[] } | { error: string };
+
+/**
+ * Follow stocks by Yahoo symbol. Each is re-resolved here (as the watchlist add does), so a
+ * client can't invent a name or market; an unknown stock gets its instrument row first.
+ */
+export async function followStocksAction(bucketId: string, symbols: string[]): Promise<FollowResult> {
+  const actor = await authorize("suggest");
+  if (!UUID.test(bucketId)) return { error: "Bad id." };
+  const syms = [...new Set(symbols.map((s) => String(s).trim().slice(0, 32)).filter(Boolean))];
+  if (!syms.length) return { error: "Pick at least one stock." };
+  if (syms.length > MAX_FOLLOW) return { error: `At most ${MAX_FOLLOW} stocks at a time.` };
+  return expected(async () => {
+    const out = { added: [] as string[], existing: [] as string[], failed: [] as string[] };
+    try {
+      // Sequential on purpose: Yahoo rate-limits bursts.
+      for (const sym of syms) {
+        let hit: SearchHit | undefined;
+        try {
+          hit = (await searchSymbols(sym)).find((h) => h.symbol === sym);
+        } catch (e) {
+          if (!(e instanceof YahooError)) throw e; // no answer: report it as not followed
+        }
+        if (!hit) {
+          out.failed.push(sym);
+          continue;
+        }
+        const r = await followInstrument(actor, bucketId, (await findOrCreateInstrument(hit)).id);
+        (r.created ? out.added : out.existing).push(baseSymbol(hit));
+      }
+    } finally {
+      refresh(bucketId);
+    }
+    return out;
+  });
+}
+
+export async function unfollowAction(bucketId: string, instrumentId: string) {
+  const actor = await requireActor();
+  if (!UUID.test(bucketId) || !UUID.test(instrumentId)) throw new Error("Bad id");
+  await unfollowInstrument(actor, bucketId, instrumentId);
   refresh(bucketId);
 }

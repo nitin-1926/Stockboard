@@ -21,7 +21,10 @@ export default function BucketsPage() {
   );
 }
 
-const members = (b: BucketCard) => b.real.count + b.real.unpriced + b.paper.count + b.paper.skipped;
+const stocks = (n: number) => `${n} ${n === 1 ? "stock" : "stocks"}`;
+/** "3", "2 stocks" or "3 + 2 stocks": explicit members, then followed stocks. */
+const members = (b: BucketCard) =>
+  b.followedCount ? (b.memberCount ? `${b.memberCount} + ${stocks(b.followedCount)}` : stocks(b.followedCount)) : String(b.memberCount);
 
 async function Buckets() {
   const view = await getBucketsView();
@@ -79,7 +82,7 @@ async function Buckets() {
             </span>
             <span className="flex items-baseline justify-between gap-3 text-xs">
               <span className="text-faint">
-                {members(b)} {members(b) === 1 ? "member" : "members"}
+                {b.followedCount ? members(b) : `${b.memberCount} ${b.memberCount === 1 ? "member" : "members"}`}
                 {!hidden && b.real.count > 0 && (
                   <>
                     , <Money value={b.real.valueInr} />
