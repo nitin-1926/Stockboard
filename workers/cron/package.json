@@ -1,0 +1,15 @@
+{
+  "name": "stockboard-cron",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "cf deploy",
+    "check": "cf deploy --dry-run",
+    "logs": "cf observability tail --worker stockboard-cron"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0-rc.2",
+    "cf": "^1.0.0-rc.2",
+    "vite": "^8.3.8"
+  }
+}
