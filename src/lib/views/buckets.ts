@@ -7,11 +7,13 @@
 // PAPER_NOTIONAL_INR (returns/aggregate.ts) each and never enter money totals; they
 // meet real money only in `combined`. Alpha compares the bucket's real cash flows with
 // the same rupees put into Nifty 50 (NIFTYBEES) for India and the S&P 500 (SPY, in INR)
-// for US members.
+// for US members. A followed stock (bucket_instruments) brings in every lot of that stock
+// from replay, open or closed, including lots bought after the follow.
 import { and, eq, gte, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   type BucketColor,
+  bucketInstruments,
   bucketMembers,
   buckets,
   corporateActions,
@@ -62,6 +64,9 @@ export interface InstrumentInput {
   closes?: PriceSeries;
 }
 
+/** What opened a lot: a buy, an opening (pre-ledger) holding, or a bonus issue. */
+export type LotSide = "buy" | "opening" | "bonus";
+
 interface MemberBase {
   id: string;
   bucketId: string;
@@ -76,12 +81,32 @@ export type MemberInput =
       approximate: boolean;
       /** This lot's pro-rata slice of later bonus lots (bonusSlices); zero cost. */
       bonusLots?: LedgerLot[];
+      /** Default "buy". */
+      side?: LotSide;
+      /** Brought in by a followed stock, not a bucket_members row. */
+      followed?: boolean;
     })
   | (MemberBase & { kind: "watch_item"; watchItemId: string; priceAtAdd: number | null; watchAddedAt: Date });
+
+/** A bucket_instruments row. */
+export interface FollowInput {
+  id: string;
+  bucketId: string;
+  instrumentId: string;
+  addedBy: string;
+}
+export interface InstrumentLot {
+  lot: LedgerLot;
+  side: LotSide;
+  approximate: boolean;
+}
 
 export interface BucketsInputs {
   buckets: BucketInput[];
   members: MemberInput[];
+  follows?: FollowInput[];
+  /** instrumentId → every live lot of a followed stock (open and closed). */
+  followedLots?: Record<string, InstrumentLot[]>;
   instruments: Record<string, InstrumentInput>;
   /** Latest USD/INR. */
   fx: { usdInr: number; date: ISODate } | null;
@@ -172,6 +197,9 @@ export interface BucketCard {
   paper: PaperMetrics;
   combined: { returnPct: number | null; xirr: number | null; useAbsolute: boolean };
   alpha: Alpha[];
+  /** Explicit members (lots and watch items), not counting lots a followed stock brings in. */
+  memberCount: number;
+  followedCount: number;
   canEdit: boolean;
   canArchive: boolean;
 }
@@ -198,7 +226,9 @@ export interface RealMemberRow {
   realizedInr: number;
   unrealizedInr: number | null;
   dividendsInr: number;
-  /** (realized + unrealized + net dividends) / cost of the whole lot. */
+  /** realized + unrealized + net dividends; null when unpriced. */
+  pnlInr: number | null;
+  /** pnlInr / cost of the whole lot. */
   returnPct: number | null;
   realizedPct: number | null;
   addedBy: string;
@@ -212,7 +242,66 @@ export const MEMBER_POLICY = [
   "realizedInr",
   "unrealizedInr",
   "dividendsInr",
+  "pnlInr",
 ] as const satisfies FieldPolicy<RealMemberRow>;
+
+/** A followed stock, all its lots as one row. */
+export interface StockRow {
+  instrumentId: string;
+  symbol: string;
+  name: string;
+  market: Market;
+  currency: Currency;
+  since: ISODate;
+  status: "holding" | "sold";
+  unpriced: boolean;
+  openQty: number;
+  /** Average buy price of the shares still held, native; null once all are sold. */
+  avgCost: number | null;
+  price: number | null;
+  valueInr: number | null;
+  pnlInr: number | null;
+  /** pnlInr / all money put into the stock. */
+  returnPct: number | null;
+}
+export const STOCK_POLICY = ["openQty", "valueInr", "pnlInr"] as const satisfies FieldPolicy<StockRow>;
+
+export interface FollowedStock {
+  instrumentId: string;
+  symbol: string;
+  name: string;
+  canUnfollow: boolean;
+}
+
+/** One P&L figure: INR (absent for hide-amounts viewers) and its % where it means something. */
+export interface PnlFigure {
+  inr: number;
+  pct: number | null;
+}
+export const PNL_POLICY = ["inr"] as const satisfies FieldPolicy<PnlFigure>;
+
+/** A buy/opening or sell of the bucket's lots. A sell counts only the shares it took from them. */
+export interface ActivityRow {
+  id: string;
+  date: ISODate;
+  instrumentId: string;
+  symbol: string;
+  name: string;
+  currency: Currency;
+  side: "buy" | "opening" | "sell";
+  qty: number;
+  /** Per share, native. */
+  price: number;
+  /** qty × price, native. */
+  value: number;
+  /** Sells: P&L against the bucket's lots (FIFO), INR. */
+  realizedInr: number | null;
+  /** Sells: realizedInr / cost of the shares sold. */
+  realizedPct: number | null;
+  /** Broker executions merged into this row (Kite reports each partial fill separately). */
+  fills: number;
+}
+export const ACTIVITY_POLICY = ["qty", "value", "realizedInr"] as const satisfies FieldPolicy<ActivityRow>;
 
 export interface PaperMemberRow {
   id: string;
@@ -248,8 +337,20 @@ export interface BucketChart {
 
 export interface BucketDetail extends BucketCard {
   amountsHidden: boolean;
+  followed: FollowedStock[];
+  /** Followed stocks that have lots. */
+  stocks: Redacted<StockRow, (typeof STOCK_POLICY)[number]>[];
+  /** Explicit lot members (a followed stock's lots are in `stocks`). */
   realMembers: Redacted<RealMemberRow, (typeof MEMBER_POLICY)[number]>[];
   paperMembers: PaperMemberRow[];
+  /** % of open cost. */
+  unrealized: Redacted<PnlFigure, "inr">;
+  /** % of the cost of the shares sold. */
+  realized: Redacted<PnlFigure, "inr">;
+  /** Realized + unrealized + net dividends; % is the bucket's return. */
+  total: Redacted<PnlFigure, "inr">;
+  /** Newest first. */
+  activity: Redacted<ActivityRow, (typeof ACTIVITY_POLICY)[number]>[];
   chart: BucketChart | null;
   canAddMember: boolean;
   options: { lots: LotOption[]; watch: WatchOption[] };
@@ -378,10 +479,11 @@ function realCalc(
       realizedInr: p.realizedInr,
       unrealizedInr: unpriced ? null : p.unrealizedInr,
       dividendsInr: p.dividendsNetInr,
+      pnlInr: unpriced ? null : p.totalReturnInr,
       returnPct: unpriced ? null : ratio(p.totalReturnInr, costInr),
       realizedPct: ratio(p.realizedInr, costInr),
       addedBy: displayAuthor(m.addedBy, actor, owner),
-      canRemove: can(actor, "edit_own", { by: m.addedBy }),
+      canRemove: !m.followed && can(actor, "edit_own", { by: m.addedBy }),
     },
   };
 }
@@ -430,6 +532,115 @@ function paperCalc(
     ? null
     : { priceAtAdd: m.priceAtAdd!, addedAt: addedOn, price: inst.price!, fxAtAdd: fxAtAdd!, fxNow: fxNow! };
   return { row, item };
+}
+
+/**
+ * A bucket's members: its explicit rows plus every lot of each followed stock. An explicit
+ * lot row of a followed stock is dropped: the follow already brings that lot in, and its
+ * bonus slices would double count the stock's own bonus lots.
+ */
+function membersOf(bucketId: string, inputs: BucketsInputs): MemberInput[] {
+  const follows = (inputs.follows ?? []).filter((f) => f.bucketId === bucketId);
+  const followed = new Set(follows.map((f) => f.instrumentId));
+  return [
+    ...inputs.members.filter((m) => m.bucketId === bucketId && !(m.kind === "buy_event" && followed.has(m.instrumentId))),
+    ...follows.flatMap((f) =>
+      (inputs.followedLots?.[f.instrumentId] ?? []).map(
+        (l): MemberInput => ({
+          kind: "buy_event",
+          id: `${f.id}:${l.lot.eventId}`,
+          bucketId,
+          addedBy: f.addedBy,
+          instrumentId: f.instrumentId,
+          eventId: l.lot.eventId,
+          lot: l.lot,
+          approximate: l.approximate,
+          side: l.side,
+          followed: true,
+        }),
+      ),
+    ),
+  ];
+}
+
+/** A followed stock's lots as one row (`calcs`: that stock's lots, non-empty). */
+function stockRow(calcs: RealCalc[], asOf: ISODate): StockRow {
+  const { inst } = calcs[0];
+  const lots = calcs.flatMap((c) => memberLots(c.m));
+  const p = positionPnl({ ...calcs[0].position, lots, asOf });
+  const holding = p.openQty > 1e-9;
+  const unpriced = calcs.some((c) => c.row.unpriced);
+  return {
+    instrumentId: inst.id,
+    symbol: inst.symbol,
+    name: inst.name,
+    market: inst.market,
+    currency: inst.currency,
+    since: lots.reduce((d, l) => (l.openDate < d ? l.openDate : d), lots[0].openDate),
+    status: holding ? "holding" : "sold",
+    unpriced,
+    openQty: p.openQty,
+    avgCost: holding ? p.costNative / p.openQty : null,
+    price: inst.price,
+    valueInr: unpriced ? null : p.valueInr,
+    pnlInr: unpriced ? null : p.totalReturnInr,
+    returnPct: unpriced ? null : ratio(p.totalReturnInr, lots.reduce((s, l) => s + l.qty * l.costPerShare * l.fxRateAtOpen, 0)),
+  };
+}
+
+/** Cost (INR) of the shares sold out of `lots`. */
+const soldCostInr = (lots: LedgerLot[]) =>
+  lots.reduce((s, l) => s + l.closed.reduce((t, c) => t + c.qty * l.costPerShare * l.fxRateAtOpen, 0), 0);
+
+/**
+ * Buys/openings (bonus lots are not trades) and sells of the bucket's lots, newest first.
+ * A sell is the closed portions it left on the bucket's lots, so its qty and realized P&L
+ * are the bucket's share of it. Portions group by their sell event; a portion without one
+ * (lots not from replay) groups by stock, date, price and FX.
+ */
+/** One row per stock, day and side: partial fills of the same order are merged, like the Trades page. */
+function activityOf(calcs: RealCalc[]): ActivityRow[] {
+  type Acc = Omit<ActivityRow, "realizedInr" | "realizedPct" | "fills"> & { realized: number; cost: number; refs: Set<string> };
+  const rows = new Map<string, Acc>();
+  const add = (key: string, init: () => Acc, ref: string, qty: number, value: number, realized = 0, cost = 0) => {
+    const r = rows.get(key) ?? init();
+    r.qty += qty;
+    r.value += value;
+    r.realized += realized;
+    r.cost += cost;
+    r.refs.add(ref);
+    rows.set(key, r);
+  };
+  for (const { m, inst } of calcs) {
+    const base = { instrumentId: inst.id, symbol: inst.symbol, name: inst.name, currency: inst.currency };
+    if (m.side !== "bonus") {
+      const side = m.side ?? "buy";
+      const key = `${side}:${inst.id}|${m.lot.openDate}`;
+      add(key, () => ({ ...base, id: key, date: m.lot.openDate, side, qty: 0, price: 0, value: 0, realized: 0, cost: 0, refs: new Set() }), m.eventId, m.lot.qty, m.lot.qty * m.lot.costPerShare);
+    }
+    for (const l of memberLots(m))
+      for (const c of l.closed) {
+        const key = `sell:${inst.id}|${c.date}`;
+        add(
+          key,
+          () => ({ ...base, id: key, date: c.date, side: "sell", qty: 0, price: 0, value: 0, realized: 0, cost: 0, refs: new Set() }),
+          c.sellEventId ?? `${c.date}|${c.pricePerShare}|${c.fxRate}`,
+          c.qty,
+          c.qty * c.pricePerShare,
+          c.qty * (c.pricePerShare * c.fxRate - l.costPerShare * l.fxRateAtOpen),
+          c.qty * l.costPerShare * l.fxRateAtOpen,
+        );
+      }
+  }
+  const out: ActivityRow[] = [...rows.values()].map(({ realized, cost, refs, ...r }) => ({
+    ...r,
+    price: r.qty > 0 ? r.value / r.qty : 0,
+    realizedInr: r.side === "sell" ? realized : null,
+    realizedPct: r.side === "sell" ? ratio(realized, cost) : null,
+    fills: refs.size,
+  }));
+  const rank = { sell: 0, buy: 1, opening: 1 };
+  return out.sort((a, b) => b.date.localeCompare(a.date) || rank[a.side] - rank[b.side] || a.symbol.localeCompare(b.symbol));
 }
 
 /** Investor-sign INR flows of real members, without the terminal value (price 0 → terminal 0, dropped). */
@@ -535,7 +746,8 @@ function buildChart(calcs: RealCalc[], inputs: BucketsInputs, asOf: ISODate, nor
 
 function buildBucket(b: BucketInput, inputs: BucketsInputs, actor: Actor, asOf: ISODate, detail: boolean) {
   const owner = inputs.ownerEmail?.toLowerCase() ?? null;
-  const mine = inputs.members.filter((m) => m.bucketId === b.id);
+  const mine = membersOf(b.id, inputs);
+  const follows = (inputs.follows ?? []).filter((f) => f.bucketId === b.id);
   const real = mine.flatMap((m) => (m.kind === "buy_event" ? [realCalc(m, inputs, asOf, actor, owner)] : []));
   const paper = mine.flatMap((m) => (m.kind === "watch_item" ? [paperCalc(m, inputs, asOf, actor, owner)] : []));
   const counted = real.filter((c) => c.included);
@@ -587,17 +799,37 @@ function buildBucket(b: BucketInput, inputs: BucketsInputs, actor: Actor, asOf: 
         asOf,
       ),
     ),
+    memberCount: mine.filter((m) => !(m.kind === "buy_event" && m.followed)).length,
+    followedCount: follows.length,
     canEdit: can(actor, "edit_own", { by: b.createdBy }),
     canArchive: can(actor, "delete_bucket"),
   };
   if (!detail) return { card };
+
+  const followedCalcs = new Map<string, RealCalc[]>();
+  for (const c of real) if (c.m.followed) followedCalcs.set(c.inst.id, [...(followedCalcs.get(c.inst.id) ?? []), c]);
+  const figure = (inr: number, pct: number | null) => redactForActor(actor, { inr, pct }, PNL_POLICY);
 
   const inBucket = new Set(mine.map((m) => (m.kind === "buy_event" ? m.eventId : m.watchItemId)));
   const canAddMember = can(actor, "suggest");
   const detailView: BucketDetail = {
     ...card,
     amountsHidden: actor.hideAmounts,
+    followed: follows
+      .flatMap((f) => {
+        const i = inputs.instruments[f.instrumentId];
+        return i ? [{ instrumentId: i.id, symbol: i.symbol, name: i.name, canUnfollow: can(actor, "edit_own", { by: f.addedBy }) }] : [];
+      })
+      .sort((x, y) => x.symbol.localeCompare(y.symbol)),
+    stocks: [...followedCalcs.values()]
+      .map((cs) => redactForActor(actor, stockRow(cs, asOf), STOCK_POLICY))
+      .sort((x, y) => x.symbol.localeCompare(y.symbol)),
+    unrealized: figure(realMetrics.unrealizedInr, ratio(realMetrics.unrealizedInr, realMetrics.costInr)),
+    realized: figure(realMetrics.realizedInr, ratio(realMetrics.realizedInr, soldCostInr(counted.flatMap((c) => memberLots(c.m))))),
+    total: figure(realMetrics.totalReturnInr, realMetrics.returnPct),
+    activity: activityOf(real).map((r) => redactForActor(actor, r, ACTIVITY_POLICY)),
     realMembers: real
+      .filter((c) => !c.m.followed)
       .map((c) => redactForActor(actor, c.row, MEMBER_POLICY))
       .sort((a, b) => a.symbol.localeCompare(b.symbol) || a.boughtOn.localeCompare(b.boughtOn)),
     paperMembers: paper.map((p) => p.row).sort((a, b) => a.symbol.localeCompare(b.symbol)),
@@ -675,14 +907,19 @@ export async function loadBucketsInputs(now: Date, opts: { bucketId?: string; de
     .from(buckets)
     .where(and(isNull(buckets.archivedAt), opts.bucketId ? eq(buckets.id, opts.bucketId) : undefined))
     .orderBy(buckets.createdAt);
-  const memberRows = bucketRows.length
-    ? await db
-        .select({ m: bucketMembers, w: watchItems, e: { instrumentId: ledgerEvents.instrumentId } })
-        .from(bucketMembers)
-        .leftJoin(watchItems, eq(watchItems.id, bucketMembers.watchItemId))
-        .leftJoin(ledgerEvents, eq(ledgerEvents.id, bucketMembers.buyEventId))
-        .where(inArray(bucketMembers.bucketId, bucketRows.map((b) => b.id)))
-    : [];
+  const bucketIds = bucketRows.map((b) => b.id);
+  const [memberRows, followRows] = bucketIds.length
+    ? await Promise.all([
+        db
+          .select({ m: bucketMembers, w: watchItems, e: { instrumentId: ledgerEvents.instrumentId } })
+          .from(bucketMembers)
+          .leftJoin(watchItems, eq(watchItems.id, bucketMembers.watchItemId))
+          .leftJoin(ledgerEvents, eq(ledgerEvents.id, bucketMembers.buyEventId))
+          .where(inArray(bucketMembers.bucketId, bucketIds)),
+        db.select().from(bucketInstruments).where(inArray(bucketInstruments.bucketId, bucketIds)),
+      ])
+    : [[], []];
+  const followedIds = [...new Set(followRows.map((f) => f.instrumentId))];
 
   const [fxRows, withholding] = await Promise.all([db.select().from(fxDaily), dividendWithholding()]);
   const fxSeries: PriceSeries = Object.fromEntries(fxRows.map((r) => [r.date, Number(r.usdInr)]));
@@ -691,7 +928,7 @@ export async function loadBucketsInputs(now: Date, opts: { bucketId?: string; de
   // Detail pages also list what can be added: every open buy lot and active watch item.
   const ledgerScope = opts.detail
     ? undefined
-    : [...new Set(memberRows.flatMap((r) => (r.e?.instrumentId ? [r.e.instrumentId] : [])))];
+    : [...new Set([...memberRows.flatMap((r) => (r.e?.instrumentId ? [r.e.instrumentId] : [])), ...followedIds])];
   const ledger = await loadLedger(db, ledgerScope);
   const live = liveEvents(ledger.events, ledger.supersessions);
   const liveIds = new Set(live.map((e) => e.id));
@@ -700,6 +937,15 @@ export async function loadBucketsInputs(now: Date, opts: { bucketId?: string; de
   const allLots = [...r.openLots, ...r.closedLots];
   const lotByEvent = new Map(allLots.map((l) => [l.eventId, l]));
   const bonuses = live.filter((e) => e.type === "bonus").map((e) => ({ eventId: e.id, instrumentId: e.instrumentId, exDate: effDate(e) }));
+  const sideOf = (eventId: string): LotSide => {
+    const t = byId.get(eventId)?.type;
+    return t === "opening" || t === "bonus" ? t : "buy";
+  };
+  // Replay opens lots only for buys, openings and bonuses, so every lot of a followed stock is a member.
+  const followedLots: Record<string, InstrumentLot[]> = {};
+  for (const l of allLots)
+    if (followedIds.includes(l.instrumentId))
+      (followedLots[l.instrumentId] ??= []).push({ lot: l, side: sideOf(l.eventId), approximate: byId.get(l.eventId)?.approximate ?? false });
 
   const members: MemberInput[] = [];
   for (const { m, w, e } of memberRows) {
@@ -715,6 +961,7 @@ export async function loadBucketsInputs(now: Date, opts: { bucketId?: string; de
         eventId: m.buyEventId!,
         lot,
         approximate: byId.get(m.buyEventId!)?.approximate ?? false,
+        side: sideOf(m.buyEventId!),
         bonusLots: bonusSlices(
           lot,
           allLots.filter((l) => l.instrumentId === e.instrumentId),
@@ -744,7 +991,7 @@ export async function loadBucketsInputs(now: Date, opts: { bucketId?: string; de
     : [];
   const lotOpts = opts.detail ? r.openLots.filter((l) => (MEMBER_EVENT_TYPES as readonly string[]).includes(byId.get(l.eventId)?.type ?? "")) : [];
 
-  const instrumentIds = [...new Set([...members.map((m) => m.instrumentId), ...lotOpts.map((l) => l.instrumentId)])];
+  const instrumentIds = [...new Set([...members.map((m) => m.instrumentId), ...followedIds, ...lotOpts.map((l) => l.instrumentId)])];
   const instRows = instrumentIds.length
     ? await db
         .select({ i: instruments, p: priceLatest })
@@ -752,12 +999,12 @@ export async function loadBucketsInputs(now: Date, opts: { bucketId?: string; de
         .leftJoin(priceLatest, eq(priceLatest.instrumentId, instruments.id))
         .where(inArray(instruments.id, instrumentIds))
     : [];
-  const since = members.reduce<ISODate>((s, m) => {
-    const d = m.kind === "buy_event" ? m.lot.openDate : isoInMarket(m.watchAddedAt, "INR").slice(0, 10);
-    return d < s ? d : s;
-  }, asOfFor(now));
+  const since = [
+    ...members.map((m) => (m.kind === "buy_event" ? m.lot.openDate : isoInMarket(m.watchAddedAt, "INR").slice(0, 10))),
+    ...Object.values(followedLots).flatMap((ls) => ls.map((l) => l.lot.openDate)),
+  ].reduce((s, d) => (d < s ? d : s), asOfFor(now));
   const lookback = new Date(Date.parse(since) - 10 * 86_400_000).toISOString().slice(0, 10);
-  const memberInstIds = [...new Set(members.map((m) => m.instrumentId))];
+  const memberInstIds = [...new Set([...members.map((m) => m.instrumentId), ...followedIds])];
   const [divRows, closeRows, IN, US] = await Promise.all([
     memberInstIds.length ? db.select().from(dividends).where(inArray(dividends.instrumentId, memberInstIds)) : [],
     opts.detail && memberInstIds.length
@@ -806,6 +1053,8 @@ export async function loadBucketsInputs(now: Date, opts: { bucketId?: string; de
       createdBy: b.createdBy,
     })),
     members,
+    follows: followRows.map((f) => ({ id: f.id, bucketId: f.bucketId, instrumentId: f.instrumentId, addedBy: f.addedBy })),
+    followedLots,
     instruments: instrumentsMap,
     fx: lastFx ? { usdInr: Number(lastFx.usdInr), date: lastFx.date } : null,
     fxSeries,
@@ -868,16 +1117,29 @@ export async function listBuckets(): Promise<BucketChip[]> {
   return rows.map((r) => ({ ...r, color: r.color as BucketColor }));
 }
 
-/** Live bucket ids per buy event / watch item id. */
+/** Live bucket ids per buy event / watch item id. A buy event is also in every bucket following its stock. */
 export async function bucketIdsFor(ref: "buy_event" | "watch_item", ids: string[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   if (!ids.length) return out;
   const col = ref === "buy_event" ? bucketMembers.buyEventId : bucketMembers.watchItemId;
-  const rows = await db
-    .select({ ref: col, bucketId: bucketMembers.bucketId })
-    .from(bucketMembers)
-    .innerJoin(buckets, and(eq(buckets.id, bucketMembers.bucketId), isNull(buckets.archivedAt)))
-    .where(inArray(col, ids));
-  for (const r of rows) out.set(r.ref!, [...(out.get(r.ref!) ?? []), r.bucketId]);
+  const [rows, followed] = await Promise.all([
+    db
+      .select({ ref: col, bucketId: bucketMembers.bucketId })
+      .from(bucketMembers)
+      .innerJoin(buckets, and(eq(buckets.id, bucketMembers.bucketId), isNull(buckets.archivedAt)))
+      .where(inArray(col, ids)),
+    ref === "buy_event"
+      ? db
+          .select({ ref: ledgerEvents.id, bucketId: bucketInstruments.bucketId })
+          .from(ledgerEvents)
+          .innerJoin(bucketInstruments, eq(bucketInstruments.instrumentId, ledgerEvents.instrumentId))
+          .innerJoin(buckets, and(eq(buckets.id, bucketInstruments.bucketId), isNull(buckets.archivedAt)))
+          .where(inArray(ledgerEvents.id, ids))
+      : [],
+  ]);
+  for (const r of [...rows, ...followed]) {
+    const have = out.get(r.ref!) ?? [];
+    if (!have.includes(r.bucketId)) out.set(r.ref!, [...have, r.bucketId]);
+  }
   return out;
 }
