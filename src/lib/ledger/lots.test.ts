@@ -24,6 +24,21 @@ describe("replay", () => {
     expect(r.positions.INFY).toEqual({ qty: 5, cost: 750 });
   });
 
+  it("stamps every closed portion with the sell event that closed it", () => {
+    const r = replay([
+      ev({ type: "buy", date: "2025-01-10", qty: 10, price: 100 }),
+      ev({ type: "buy", date: "2025-02-10", qty: 10, price: 200 }),
+      ev({ id: "s1", type: "sell", date: "2025-03-10", qty: 15, price: 300 }),
+      ev({ id: "s2", type: "sell", date: "2025-04-10", qty: 2, price: 310 }),
+    ]);
+    const portions = [...r.closedLots, ...r.openLots].flatMap((l) => l.closed.map((c) => [c.sellEventId, c.qty]));
+    expect(portions).toEqual([
+      ["s1", 10],
+      ["s1", 5],
+      ["s2", 2],
+    ]);
+  });
+
   it("2:1 split doubles earlier open lots, halves price, keeps the acquisition date", () => {
     const r = replay([
       ev({ type: "buy", date: "2025-01-10", qty: 10, price: 100 }),

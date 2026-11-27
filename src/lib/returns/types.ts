@@ -20,6 +20,8 @@ export interface ClosedPortion {
   pricePerShare: number;
   /** INR per unit of the lot's currency on the sale date (1 for INR). */
   fxRate: number;
+  /** The ledger sell event that closed this portion (set by replay). */
+  sellEventId?: string;
 }
 
 /**

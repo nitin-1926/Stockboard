@@ -100,7 +100,7 @@ export function replay(events: LedgerEvent[], supersessions: Supersession[] = []
           message: `sell of ${e.qty} on ${e.date} exceeds open ${available}; clamped`,
         });
       if (q <= EPS) continue;
-      lots[id] = sellFifo(held, { qty: q, date: e.date, pricePerShare: e.price, fxRate: e.fxRateInr }) as LedgerLot[];
+      lots[id] = sellFifo(held, { qty: q, date: e.date, pricePerShare: e.price, fxRate: e.fxRateInr, sellEventId: e.id }) as LedgerLot[];
       pos.cost -= (pos.cost / pos.qty) * q;
       pos.qty -= q;
     }
