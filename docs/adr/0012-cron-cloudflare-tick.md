@@ -12,6 +12,7 @@ ADR 0008 put every schedule in GitHub Actions. In practice (2026-11-13 to 11-17)
 
 - A Cloudflare Worker (`workers/cron`, free plan) has one cron trigger, `*/5 * * * *`, and POSTs `/api/cron/tick` with the `CRON_SECRET` bearer.
 - The app decides what runs: `dueJobs(now)` in `src/lib/jobs/schedule.ts` returns jobs whose slot falls in the last 5 minutes, and the tick route runs them in `after()` through `runJob` (overlap guard, sync_runs tracking). `SCHEDULES` is now the only schedule; it also drives the stale banners.
+- The Worker is built and deployed with Cloudflare's `cf` CLI (Wrangler's successor, release candidate at the time): config in `workers/cron/cloudflare.config.ts`, the Cloudflare Vite plugin as bundler, `cf` pinned as a dev dependency of that folder. The folder is its own npm package, excluded from the app's tsconfig and ESLint.
 - GitHub workflows keep `workflow_dispatch` for manual runs; their `schedule` blocks and the keepalive workflow are removed.
 - ADR 0011's page-load self-heal stays as the second line: when someone has the app open in market hours, a missed login or sync is repaired anyway.
 

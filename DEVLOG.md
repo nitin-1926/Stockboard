@@ -68,6 +68,19 @@ New entries go at the **top** of the Log section (reverse chronological).
 
 ## Log
 
+### 2026-11-27 — Cron Worker moved from Wrangler to Cloudflare's cf CLI
+
+- Type: chore
+- Scope: `workers/cron/` (`cloudflare.config.ts`, `vite.config.js`, `package.json`; `wrangler.jsonc` removed), `tsconfig.json`, `eslint.config.mjs`, ADR 0012
+- Owner request: use Cloudflare's new CLI instead of Wrangler.
+
+Reasoning / RCA / research:
+    - `cf` (npm `cf`, 1.0.0-rc.2, published by Cloudflare's Workers team) replaces Wrangler; Wrangler gets a final release and 18 months of maintenance after cf leaves beta. Config is TypeScript `cloudflare.config.ts` (`defineConfig`, `triggers.scheduled`, `bindings.text/secret`).
+    - Generated with `cf migrate` from the old wrangler.jsonc, then added `CRON_SECRET: bindings.secret()` (Wrangler kept secrets out of config, so migrate had nothing to map).
+    - cf needs a bundler/dev server in the project: chose `@cloudflare/vite-plugin` (Cloudflare's recommended one) over keeping `wrangler` as the bundler, so nothing depends on Wrangler. `cf deploy --dry-run` builds a 0.41 KB bundle with the APP_URL binding.
+    - cf pinned per folder (not global) so the Worker builds the same on any machine; the folder is excluded from the app's tsconfig/ESLint because CI and Vercel never install its packages.
+    - The secret is passed with `cf deploy --secrets-file` from a temp file rather than `--text`, which would put the value in the process list.
+
 ### 2026-11-17 — Cron moves to a Cloudflare Worker tick (GitHub schedules were unreliable)
 
 - Type: fix
