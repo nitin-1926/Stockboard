@@ -54,3 +54,6 @@ scripts/spike/out/
 # agent worktrees
 .claude/worktrees/
 .env*.local
+
+# local browser automation screenshots (real portfolio data)
+.playwright-mcp/
