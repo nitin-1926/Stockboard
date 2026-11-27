@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Cloudflare cron Worker: its own package and toolchain (cf CLI).
+    "workers/**",
   ]),
 ]);
 
