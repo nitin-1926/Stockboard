@@ -1,14 +1,24 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { BUCKET_COLORS, type BucketColor, bucketMembers, buckets, ledgerEvents, ledgerSupersessions, watchItems } from "@/db/schema";
+import {
+  BUCKET_COLORS,
+  type BucketColor,
+  bucketInstruments,
+  bucketMembers,
+  buckets,
+  instruments,
+  ledgerEvents,
+  ledgerSupersessions,
+  watchItems,
+} from "@/db/schema";
 import { type Actor, can } from "@/lib/auth/access";
 import { authorEmail } from "@/lib/watch/actions";
 import { MEMBER_EVENT_TYPES } from "./inherit";
 
 // Bucket writes (U15). Each takes the actor and checks it here (testable without Next);
 // src/app/(app)/buckets/actions.ts only wraps them.
-//   create bucket, add member      → create_bucket / suggest (owner, contributor)
-//   edit bucket, remove member     → edit_own (owner: all; contributor: what they created)
+//   create bucket, add member, follow   → create_bucket / suggest (owner, contributor)
+//   edit bucket, remove member, unfollow → edit_own (owner: all; contributor: what they created)
 //   delete (archive) bucket        → delete_bucket (owner only)
 
 export class BucketError extends Error {
@@ -111,4 +121,26 @@ export async function removeMember(actor: Actor, memberId: string): Promise<void
   if (!m) return;
   if (!can(actor, "edit_own", { by: m.addedBy })) throw new Error("Forbidden");
   await db.delete(bucketMembers).where(eq(bucketMembers.id, memberId));
+}
+
+/** Follow a stock: every lot of it (past and future) counts in the bucket. Re-following is a no-op. */
+export async function followInstrument(actor: Actor, bucketId: string, instrumentId: string): Promise<{ created: boolean }> {
+  if (!can(actor, "suggest")) throw new Error("Forbidden");
+  await liveBucket(bucketId);
+  const [i] = await db.select({ id: instruments.id }).from(instruments).where(eq(instruments.id, instrumentId));
+  if (!i) throw new BucketError("That stock is not known.");
+  const r = await db
+    .insert(bucketInstruments)
+    .values({ bucketId, instrumentId, addedBy: authorEmail(actor) })
+    .onConflictDoNothing()
+    .returning({ id: bucketInstruments.id });
+  return { created: r.length > 0 };
+}
+
+export async function unfollowInstrument(actor: Actor, bucketId: string, instrumentId: string): Promise<void> {
+  const where = and(eq(bucketInstruments.bucketId, bucketId), eq(bucketInstruments.instrumentId, instrumentId));
+  const [f] = await db.select().from(bucketInstruments).where(where);
+  if (!f) return;
+  if (!can(actor, "edit_own", { by: f.addedBy })) throw new Error("Forbidden");
+  await db.delete(bucketInstruments).where(where);
 }

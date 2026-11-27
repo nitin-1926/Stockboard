@@ -2,9 +2,18 @@ import { randomUUID } from "node:crypto";
 import { eq, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db, pool } from "@/db";
-import { bucketMembers, buckets, instruments, ledgerEvents, watchItems } from "@/db/schema";
+import { bucketInstruments, bucketMembers, buckets, instruments, ledgerEvents, watchItems } from "@/db/schema";
 import type { Actor } from "@/lib/auth/access";
-import { addMember, archiveBucket, BucketError, createBucket, removeMember, updateBucket } from "./actions";
+import {
+  addMember,
+  archiveBucket,
+  BucketError,
+  createBucket,
+  followInstrument,
+  removeMember,
+  unfollowInstrument,
+  updateBucket,
+} from "./actions";
 
 // Integration: real Neon DB. Permission matrix for bucket writes (owner decision in tasks/todo.md).
 describe.skipIf(!process.env.DATABASE_URL)("bucket actions (Neon)", { timeout: 60_000 }, () => {
@@ -16,12 +25,14 @@ describe.skipIf(!process.env.DATABASE_URL)("bucket actions (Neon)", { timeout: 6
   let buyId = "";
   let sellId = "";
   let watchId = "";
+  let instId = "";
 
   beforeAll(async () => {
     const [i] = await db
       .insert(instruments)
       .values({ market: "IN", exchange: "NSE", brokerSymbol: `${prefix}ACT`, name: "ACT", currency: "INR" })
       .returning();
+    instId = i.id;
     const ev = (type: "buy" | "sell", ref: string) => ({
       instrumentId: i.id,
       type,
@@ -73,6 +84,19 @@ describe.skipIf(!process.env.DATABASE_URL)("bucket actions (Neon)", { timeout: 6
     await removeMember(contributor, mine.id);
     expect((await db.select().from(bucketMembers).where(eq(bucketMembers.bucketId, b.id))).map((r) => r.id)).toEqual([ownerRow.id]);
     await expect(updateBucket(contributor, b.id, { name: `${prefix}Renamed` })).rejects.toThrow("Forbidden");
+  });
+
+  it("follow: idempotent, viewer refused; unfollow is edit_own on the follow's author", async () => {
+    const b = await createBucket(owner, { name: `${prefix}Follow` });
+    await expect(followInstrument(viewer, b.id, instId)).rejects.toThrow("Forbidden");
+    expect(await followInstrument(owner, b.id, instId)).toEqual({ created: true });
+    expect(await followInstrument(contributor, b.id, instId)).toEqual({ created: false });
+    await expect(followInstrument(owner, b.id, randomUUID())).rejects.toBeInstanceOf(BucketError);
+    await expect(unfollowInstrument(contributor, b.id, instId)).rejects.toThrow("Forbidden");
+    await unfollowInstrument(owner, b.id, instId);
+    expect(await db.select().from(bucketInstruments).where(eq(bucketInstruments.bucketId, b.id))).toEqual([]);
+    expect(await followInstrument(contributor, b.id, instId)).toEqual({ created: true });
+    await unfollowInstrument(contributor, b.id, instId);
   });
 
   it("deleting (archiving) a bucket is owner-only; archiving frees the name", async () => {
