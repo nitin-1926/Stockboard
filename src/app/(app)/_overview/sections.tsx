@@ -3,12 +3,13 @@ import { PnlHeatmap } from "@/components/charts/pnl-heatmap";
 import { ValueArea } from "@/components/charts/value-area";
 import { type BarRow, WeightBars } from "@/components/charts/weight-bars";
 import { Delta, formatDate, formatMoney, formatPercent, Money } from "@/components/money";
-import { Panel, PanelHeader, Tag, Ticker } from "@/components/panel";
+import { Panel, PanelHeader, Stat, Tag, Ticker } from "@/components/panel";
 import { Segmented } from "@/components/segmented";
 import { type DueReview, getDueReviews } from "@/lib/journal/due-reviews";
 import { getAllocationView, UNCLASSIFIED } from "@/lib/views/allocation";
 import { HISTORY_RANGES, type HistoryRange, type HistoryView } from "@/lib/views/history";
 import type { HoldingRowDto } from "@/lib/views/holdings";
+import { fyLabel, getRealisedView } from "@/lib/views/realised";
 import { ClassifySectors } from "./classify-sectors";
 
 export const DEFAULT_RANGE: HistoryRange = "1y";
@@ -131,6 +132,58 @@ export function Movers({ rows }: { rows: HoldingRowDto[] }) {
             </>
           )}
         </div>
+      )}
+    </Panel>
+  );
+}
+
+/** Current-FY realised P&L. Hide-amounts viewers get the percent and counts only. */
+export async function Realised() {
+  const v = await getRealisedView();
+  const s = v.summary;
+  const label = fyLabel(v.fy);
+  const hidden = v.amountsHidden;
+  return (
+    <Panel aria-labelledby="realised">
+      <PanelHeader id="realised" title="Realised P&L">
+        <span className="num">{label}</span>
+        <Link href="/realised" className="ml-2 rounded-md px-2 py-1 font-medium text-foreground hover:bg-muted">
+          View details
+        </Link>
+      </PanelHeader>
+      {s.sells === 0 ? (
+        <Quiet>No sells in {label} yet.</Quiet>
+      ) : (
+        <Link href="/realised" className="block rounded-b-lg transition-colors hover:bg-muted/60">
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 px-4 py-4 sm:grid-cols-4">
+            <Stat label="Net realised" className="col-span-2 sm:col-span-1">
+              {hidden ? (
+                <Delta value={s.netPct} className="text-xl font-semibold tracking-[-0.02em]" />
+              ) : (
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <Delta value={s.netInr} kind="money" className="text-xl font-semibold tracking-[-0.02em]" />
+                  <Delta value={s.netPct} className="text-[13px] font-medium" />
+                </span>
+              )}
+            </Stat>
+            {!hidden && (
+              <>
+                <Stat label="Gross profit">
+                  <Delta value={s.grossProfitInr} kind="money" />
+                </Stat>
+                <Stat label="Gross loss">
+                  <Delta value={s.grossLossInr} kind="money" />
+                </Stat>
+              </>
+            )}
+            <Stat label="Sells">
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                {s.sells}
+                {s.winRate != null && <span className="text-xs font-normal text-muted-foreground">{formatPercent(s.winRate, 0)} win rate</span>}
+              </span>
+            </Stat>
+          </dl>
+        </Link>
       )}
     </Panel>
   );

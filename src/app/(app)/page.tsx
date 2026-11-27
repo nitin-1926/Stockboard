@@ -12,7 +12,7 @@ import { getConnectionsView } from "@/lib/views/connections";
 import { getHistoryView, HISTORY_RANGES } from "@/lib/views/history";
 import { getHoldingsView, type HoldingsView, type TotalsDto } from "@/lib/views/holdings";
 import { getMarginsView, type MarginsView } from "@/lib/views/margins";
-import { Allocation, DEFAULT_RANGE, DueForReview, Heatmap, Movers, ValueChart } from "./_overview/sections";
+import { Allocation, DEFAULT_RANGE, DueForReview, Heatmap, Movers, Realised, ValueChart } from "./_overview/sections";
 
 export default function OverviewPage({ searchParams }: PageProps<"/">) {
   return (
@@ -57,6 +57,10 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
       </div>
 
       <Markets view={view} owner={owner} />
+
+      <Suspense fallback={<Skeleton className="h-[8.5rem] rounded-lg" />}>
+        <Realised />
+      </Suspense>
 
       <Suspense fallback={null}>
         <Heatmap history={history} />
