@@ -1,10 +1,12 @@
 import { sql } from "drizzle-orm";
 import { check, index, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { ledgerEvents } from "./ledger";
+import { instruments } from "./market";
 import { watchItems } from "./watch";
 
 // Buckets (U15): many-to-many over real buy events (buy or opening) and watch items (paper).
 // Membership is on the event, not the symbol, so a re-buy can land in another bucket.
+// A followed stock (bucket_instruments) is the exception: every lot of it, past and future.
 
 /** Theme chart tokens a bucket may use (globals.css `--chart-N`). */
 export const BUCKET_COLORS = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"] as const;
@@ -65,5 +67,25 @@ export const bucketMembers = pgTable(
       sql`(${t.memberType} = 'buy_event' and ${t.buyEventId} is not null and ${t.watchItemId} is null)
         or (${t.memberType} = 'watch_item' and ${t.watchItemId} is not null and ${t.buyEventId} is null)`,
     ),
+  ],
+);
+
+/** Followed stocks: every live lot of the instrument, open, closed or not yet bought, is a member. */
+export const bucketInstruments = pgTable(
+  "bucket_instruments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    bucketId: uuid("bucket_id")
+      .notNull()
+      .references(() => buckets.id, { onDelete: "cascade" }),
+    instrumentId: uuid("instrument_id")
+      .notNull()
+      .references(() => instruments.id, { onDelete: "cascade" }),
+    addedBy: text("added_by").notNull(),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("bucket_instruments_bucket_instrument_uq").on(t.bucketId, t.instrumentId),
+    index("bucket_instruments_instrument_idx").on(t.instrumentId),
   ],
 );

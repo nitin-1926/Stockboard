@@ -85,6 +85,13 @@
       "when": 1794546911127,
       "tag": "0011_price_latest_prev_close",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795779178562,
+      "tag": "0012_bucket_instruments",
+      "breakpoints": true
     }
   ]
 }
