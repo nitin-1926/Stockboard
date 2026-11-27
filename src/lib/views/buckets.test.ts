@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { Actor } from "@/lib/auth/access";
-import type { LedgerLot } from "@/lib/ledger/types";
+import { replay } from "@/lib/ledger/lots";
+import type { LedgerEvent, LedgerLot } from "@/lib/ledger/types";
 import { PAPER_NOTIONAL_INR } from "@/lib/returns/aggregate";
 import {
+  ACTIVITY_POLICY,
   bonusSlices,
   BUCKET_REAL_POLICY,
   type BucketsInputs,
   buildBucketDetail,
   buildBucketsView,
   type InstrumentInput,
+  type InstrumentLot,
   MEMBER_POLICY,
   type MemberInput,
+  STOCK_POLICY,
 } from "./buckets";
 
 const owner: Actor = { kind: "owner", email: "owner@x.com", hideAmounts: false, via: "session" };
@@ -219,5 +223,154 @@ describe("buildBucketsView", () => {
     expect(b.real.returnPct).toBeNull();
     expect(b.alpha).toEqual([]);
     expect(buildBucketDetail(base({ members: [] }), owner, "b1")!.chart).toBeNull();
+  });
+});
+
+describe("followed stocks", () => {
+  // F: buy 10 @100 (Jan 2), buy 10 @150 (Feb 2), sell 15 @200 (Mar 2) → FIFO closes all of
+  // the first lot and 5 of the second: realized 10×100 + 5×50 = 1250. 5 left @150, price 180.
+  const ev = (id: string, type: LedgerEvent["type"], date: string, qty: number, price: number): LedgerEvent => ({
+    id,
+    instrumentId: "F",
+    type,
+    date,
+    qty,
+    price,
+    currency: "INR",
+    fxRateInr: 1,
+    source: "fill",
+    sourceRef: id,
+    approximate: false,
+  });
+  const trades = [ev("f1", "buy", "2026-01-02", 10, 100), ev("f2", "buy", "2026-02-02", 10, 150), ev("s1", "sell", "2026-03-02", 15, 200)];
+  const lotsOf = (events: LedgerEvent[]): InstrumentLot[] => {
+    const r = replay(events);
+    return [...r.openLots, ...r.closedLots].map((l) => ({ lot: l, side: events.find((e) => e.id === l.eventId)!.type as "buy", approximate: false }));
+  };
+  const follow = { id: "fo1", bucketId: "b1", instrumentId: "F", addedBy: "c@x.com" };
+  const followed = (events = trades, over: Partial<BucketsInputs> = {}) =>
+    base({ members: [], follows: [follow], followedLots: { F: lotsOf(events) }, instruments: { F: inst("F", 180) }, ...over });
+
+  it("pulls in every lot of the stock, open and closed, with FIFO realized and unrealized on the open rest", () => {
+    const [b] = buildBucketsView(followed(), owner).buckets;
+    expect(b.real.count).toBe(2);
+    expect(b.real.sold).toBe(1);
+    expect(b.real.realizedInr).toBeCloseTo(1250);
+    expect(b.real.unrealizedInr).toBeCloseTo(5 * 30);
+    expect(b.real.costInr).toBeCloseTo(750);
+    expect(b).toMatchObject({ memberCount: 0, followedCount: 1 });
+
+    const d = buildBucketDetail(followed(), owner, "b1")!;
+    expect(d.realMembers).toEqual([]);
+    expect(d.followed).toEqual([{ instrumentId: "F", symbol: "F", name: "F Ltd", canUnfollow: true }]);
+    expect(d.stocks).toEqual([
+      expect.objectContaining({ instrumentId: "F", status: "holding", openQty: 5, avgCost: 150, valueInr: 900, pnlInr: 1400, since: "2026-01-02" }),
+    ]);
+    expect(d.stocks[0].returnPct).toBeCloseTo(1400 / 2500, 9);
+    expect(d.realized.inr).toBeCloseTo(1250);
+    expect(d.realized.pct).toBeCloseTo(1250 / 1750, 9); // over the cost of the 15 sold
+    expect(d.unrealized).toEqual({ inr: 150, pct: 150 / 750 });
+    expect(d.total.inr).toBeCloseTo(1400);
+    expect(d.total.pct).toBeCloseTo(d.real.returnPct!, 9);
+  });
+
+  it("a lot bought after the follow joins on its own", () => {
+    const later = [...trades, ev("f3", "buy", "2026-05-20", 4, 170)];
+    const before = buildBucketsView(followed(), owner).buckets[0];
+    const after = buildBucketsView(followed(later), owner).buckets[0];
+    expect(after.real.count).toBe(before.real.count + 1);
+    expect(after.real.costInr).toBeCloseTo(750 + 4 * 170);
+    expect(buildBucketDetail(followed(later), owner, "b1")!.activity[0]).toMatchObject({ side: "buy", qty: 4, price: 170, value: 680, fills: 1 });
+  });
+
+  it("an explicit lot member of a followed stock is counted once", () => {
+    const f1 = lotsOf(trades).find((l) => l.lot.eventId === "f1")!.lot;
+    const both = followed(trades, { members: [buy("m1", f1)] });
+    const [b] = buildBucketsView(both, owner).buckets;
+    expect(b.real).toEqual(buildBucketsView(followed(), owner).buckets[0].real);
+    expect(b).toMatchObject({ memberCount: 0, followedCount: 1 });
+    const d = buildBucketDetail(both, owner, "b1")!;
+    expect(d.realMembers).toEqual([]);
+    expect(d.activity.filter((a) => a.side === "buy")).toHaveLength(2);
+  });
+
+  it("activity: newest first, each sell with its realized P&L against the bucket's lots", () => {
+    const events = [...trades, ev("s2", "sell", "2026-04-01", 5, 140)];
+    const d = buildBucketDetail(followed(events), owner, "b1")!;
+    expect(d.activity.map((a) => [a.date, a.side, a.qty, a.price])).toEqual([
+      ["2026-04-01", "sell", 5, 140],
+      ["2026-03-02", "sell", 15, 200],
+      ["2026-02-02", "buy", 10, 150],
+      ["2026-01-02", "buy", 10, 100],
+    ]);
+    expect(d.activity[0]).toMatchObject({ value: 700, realizedInr: -50, realizedPct: -50 / 750, fills: 1 });
+    expect(d.activity[1]).toMatchObject({ value: 3000, realizedInr: 1250 });
+    expect(d.activity[2]).toMatchObject({ realizedInr: null, realizedPct: null });
+    expect(d.stocks[0]).toMatchObject({ status: "sold", openQty: 0, avgCost: null, valueInr: 0 });
+  });
+
+  it("partial fills of one day merge into one row per side (Kite reports each fill)", () => {
+    const events = [
+      ...trades.slice(0, 2),
+      ev("b3", "buy", "2026-03-01", 2, 160),
+      ev("b4", "buy", "2026-03-01", 3, 170),
+      ev("s1", "sell", "2026-03-02", 6, 200),
+      ev("s2", "sell", "2026-03-02", 9, 210),
+    ];
+    const a = buildBucketDetail(followed(events), owner, "b1")!.activity;
+    const sells = a.filter((r) => r.side === "sell");
+    // FIFO: s1 takes 6 @100; s2 takes 4 @100 + 5 @150.
+    expect(sells).toHaveLength(1);
+    expect(sells[0]).toMatchObject({ qty: 15, value: 6 * 200 + 9 * 210, fills: 2, realizedInr: 6 * 100 + (4 * 110 + 5 * 60) });
+    expect(sells[0].price).toBeCloseTo((6 * 200 + 9 * 210) / 15);
+    const mar1 = a.filter((r) => r.side === "buy" && r.date === "2026-03-01");
+    expect(mar1).toHaveLength(1);
+    expect(mar1[0]).toMatchObject({ qty: 5, value: 2 * 160 + 3 * 170, fills: 2 });
+  });
+
+  it("an explicit lot shows only the part of a sell that closed it", () => {
+    // f1 alone in the bucket (no follow): the 15-share sell took all 10 of it.
+    const f1 = lotsOf(trades).find((l) => l.lot.eventId === "f1")!.lot;
+    const d = buildBucketDetail(base({ members: [buy("m1", f1)], instruments: { F: inst("F", 180) } }), owner, "b1")!;
+    expect(d.activity.map((a) => [a.side, a.qty, a.realizedInr])).toEqual([
+      ["sell", 10, 1000],
+      ["buy", 10, null],
+    ]);
+  });
+
+  it("a bonus lot of a followed stock counts at zero cost but is not a trade", () => {
+    const bonus: LedgerEvent = { ...ev("bo", "bonus", "2026-03-10", 0, 0), ratio: { num: 2, den: 1 }, exDate: "2026-03-05" };
+    const lots = lotsOf([...trades, bonus]).map((l) => (l.lot.eventId === "bo" ? { ...l, side: "bonus" as const } : l));
+    const d = buildBucketDetail(followed(trades, { followedLots: { F: lots } }), owner, "b1")!;
+    expect(d.stocks[0].openQty).toBe(10); // 5 held + 5 bonus
+    expect(d.real.costInr).toBeCloseTo(750);
+    expect(d.activity.some((a) => a.id === "bo")).toBe(false);
+  });
+
+  it("a followed stock with no trades yet is listed but has no row", () => {
+    const d = buildBucketDetail(followed(trades, { followedLots: {} }), owner, "b1")!;
+    expect(d.followed.map((f) => f.symbol)).toEqual(["F"]);
+    expect(d.stocks).toEqual([]);
+    expect(d.real.count).toBe(0);
+  });
+
+  it("unfollow follows edit_own: a contributor can drop their own follow, not the owner's", () => {
+    const mineFollow = buildBucketDetail(followed(), contributor, "b1")!;
+    expect(mineFollow.followed[0].canUnfollow).toBe(true);
+    const ownerFollow = buildBucketDetail(followed(trades, { follows: [{ ...follow, addedBy: "owner@x.com" }] }), contributor, "b1")!;
+    expect(ownerFollow.followed[0].canUnfollow).toBe(false);
+    expect(buildBucketDetail(followed(), hidden, "b1")!.followed[0].canUnfollow).toBe(false);
+  });
+
+  it("hide-amounts: no money or quantity in stocks, activity or the P&L figures; % and prices stay", () => {
+    const d = buildBucketDetail(followed(), hidden, "b1")!;
+    for (const k of STOCK_POLICY) expect(d.stocks[0]).not.toHaveProperty(k);
+    expect(d.stocks[0]).toMatchObject({ avgCost: 150, price: 180, status: "holding" });
+    for (const a of d.activity) for (const k of ACTIVITY_POLICY) expect(a).not.toHaveProperty(k);
+    expect(d.activity[0]).toMatchObject({ side: "sell", price: 200 });
+    expect(d.activity[0].realizedPct).toBeCloseTo(1250 / 1750, 9);
+    for (const f of [d.realized, d.unrealized, d.total]) expect(f).not.toHaveProperty("inr");
+    expect(d.unrealized.pct).toBeCloseTo(0.2, 9);
+    expect(JSON.stringify(d)).not.toContain("c@x.com");
   });
 });
