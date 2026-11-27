@@ -65,7 +65,7 @@ No uppercase-tracked eyebrows. No em dashes in UI copy. Missing values render `-
 
 ## Shell
 
-Top bar (56px, sticky, background with hairline bottom border): wordmark left, primary nav tabs (Overview, Holdings, Trades, Watchlist, Buckets, Targets), right cluster: market status, theme toggle, settings (owner), account menu. Active tab: foreground text + 2px brand underline.
+Top bar (56px, sticky, background with hairline bottom border): wordmark left, primary nav tabs (Overview, Holdings, Trades, Realised, Watchlist, Buckets, Targets), right cluster: market status, theme toggle, settings (owner), account menu. Active tab: foreground text + 2px brand underline.
 
 Mobile (< lg): top bar keeps wordmark + actions; primary nav moves to a bottom tab bar (Overview, Holdings, Trades, Watchlist, More). Content `pb-24` to clear it.
 
@@ -73,6 +73,6 @@ Content: `max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8`. Vertical rh
 
 ## Information architecture
 
-Primary: Overview, Holdings, Trades, Watchlist, Buckets, Targets. Symbol detail at `/symbol/[id]`.
+Primary: Overview, Holdings, Trades, Realised, Watchlist, Buckets, Targets. Symbol detail at `/symbol/[id]`.
 Settings (owner only, `/settings/*` with tab bar): Brokers, Sharing, Import, Ledger, Preferences.
 Removed as standalone pages: History (value chart + calendar move to Overview), Allocation (sector/holding mix moves to Overview).

@@ -5,6 +5,7 @@ import {
   BriefcaseBusinessIcon,
   EllipsisIcon,
   EyeIcon,
+  HandCoinsIcon,
   LayersIcon,
   LayoutGridIcon,
   type LucideIcon,
@@ -21,11 +22,14 @@ export const PRIMARY: Item[] = [
   { href: "/", label: "Overview", icon: LayoutGridIcon },
   { href: "/holdings", label: "Holdings", icon: BriefcaseBusinessIcon },
   { href: "/trades", label: "Trades", icon: ArrowLeftRightIcon },
+  { href: "/realised", label: "Realised", icon: HandCoinsIcon },
   { href: "/watchlist", label: "Watchlist", icon: EyeIcon },
   { href: "/buckets", label: "Buckets", icon: LayersIcon },
   { href: "/targets", label: "Targets", icon: TargetIcon },
 ];
-const BOTTOM = PRIMARY.slice(0, 4);
+// Bottom bar is a fixed set (docs/design/SYSTEM.md); everything else lives in the More sheet.
+const BOTTOM = PRIMARY.filter((i) => ["/", "/holdings", "/trades", "/watchlist"].includes(i.href));
+const MORE = PRIMARY.filter((i) => !BOTTOM.includes(i));
 
 const isActive = (path: string | null, href: string) =>
   !!path && (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
@@ -79,7 +83,7 @@ export function MobileNav({ moreSlot }: { moreSlot?: ReactNode }) {
           <button aria-label="Close" className="absolute inset-0 bg-black/50" onClick={() => setOpen(false)} />
           <div className="absolute inset-x-0 bottom-0 rounded-t-xl border-t bg-popover px-3 pt-3 pb-[calc(5rem+env(safe-area-inset-bottom))]">
             <ul className="flex flex-col">
-              {PRIMARY.slice(4).map((item) => (
+              {MORE.map((item) => (
                 <li key={item.href}>
                   <SheetLink item={item} active={isActive(path, item.href)} />
                 </li>
