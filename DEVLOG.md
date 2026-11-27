@@ -68,6 +68,64 @@ New entries go at the **top** of the Log section (reverse chronological).
 
 ## Log
 
+### 2026-11-27 — Buckets follow stocks: every past and future trade of a stock counts (bucket_instruments)
+
+- Type: feature
+- Scope: `src/db/schema/buckets.ts`, `drizzle/0012_bucket_instruments.sql`, `src/lib/buckets/actions.ts`, `src/lib/views/buckets.ts` (+ test), `src/app/(app)/buckets/**`, `src/app/(app)/watchlist/controls.tsx` (`AddSymbol` `onPick`), `src/lib/export/sheets.ts`
+
+Reasoning / RCA / research:
+    - The owner wants a bucket ("Ms Alafiya") that tracks every buy and sell of the stocks his PMS manager recommends. Membership was per lot (`bucket_members.buy_event_id`), so a stock bought after it was fully sold (or never held yet) never joined: `inheritBuckets` only copies from lots open just before the new buy.
+    - Chosen: instrument-level membership (`bucket_instruments`) resolved at read time. The view pulls every live lot of a followed stock from replay (open, closed, bonus, and anything bought later), so FIFO realised P&L, unrealised, XIRR and alpha all reuse the existing lot path unchanged.
+    - Rejected: auto-inserting `bucket_members` rows at ingest for followed stocks. Membership logic would then live in every ingest path (fills, CSV, inferred, opening, supersede copies) and drift; a follow added later would also need a backfill.
+    - An explicit lot member of a followed stock is dropped from that bucket, not merged: the follow already brings the lot in, and its pro-rata bonus slices would double count the stock's own bonus lots.
+    - Activity rows are built from the closed portions on the bucket's lots, so a sell that only partly closed an explicit lot shows only the bucket's share. Portions group by `sellEventId` (added by the realised work in replay), falling back to stock/date/price/FX.
+    - `instrument_id` cascades on delete like every other instrument FK in the schema (the brief named no rule); `bucketIdsFor` also returns follow buckets so the holdings bucket filter and chips include followed stocks.
+
+Implementation summary:
+    - Domain `followInstrument` (suggest, idempotent) / `unfollowInstrument` (edit_own on the follow's author); server actions `followStocksAction` (re-resolves each Yahoo symbol, `findOrCreateInstrument`, sequential for Yahoo rate limits) and `unfollowAction`.
+    - `BucketDetail` gains `followed`, `stocks` (one row per followed stock), `unrealized` / `realized` / `total` (INR redacted for hide-amounts, % kept) and `activity` (newest first, qty/value/realised redacted). Cards gain `memberCount` / `followedCount`.
+    - UI: Realised, Unrealised, Total P&L stats; Stocks chips with unfollow; members table with Status/Qty/Avg cost/Current/P&L; Activity table; "Add stocks" multi-pick dialog reusing the watchlist symbol search.
+    - 10 new pure view tests (expansion, future lot, dedupe, FIFO realised per sell, same-day sells, bonus, redaction, unfollow rights) plus one opt-in DB test for follow/unfollow (not run: shared production DB). UI checked with headless Chrome against a temporary fixture route, since deleted.
+
+Follow-ups deferred:
+    - Migration `0012_bucket_instruments` is generated, not applied. Until it is, every page that loads buckets or `bucketIdsFor` (buckets, holdings, overview, symbol) fails on the missing table.
+
+### 2026-11-27 — Realised P&L: partial fills grouped, pre-sync shares get an unknown term
+
+- Type: feature
+- Scope: `src/lib/views/realised.ts` (+ test), `src/app/(app)/realised/page.tsx`
+- Follow-up to the entry below (its two deferred items, plus the holding-period caveat).
+
+Reasoning / RCA / research:
+    - One row per sell event meant one row per Kite partial fill (8 ANGELONE rows on 17 Nov), so "Sells" and win rate counted fills, not orders. Rows now group per instrument and trade date, the same unit the Trades page shows; `fills` keeps the count.
+    - Grouped on the event's trade `date` rather than the IST date of `executedAt`: for India they are the same day, and for US a single New York session crosses IST midnight, so the IST date would split one order's fills.
+    - A lot opened by an `opening` event (first-sync bootstrap, or a tradebook shortfall) is dated at the sync, not the real buy, so its holding period and STCG/LTCG term are unknown. Any such portion makes the row's term "unknown" and held days null; its P&L goes into `unknownTermInr`, never into short or long, so the tax split is not silently wrong.
+
+Implementation summary:
+    - Row id is now `${instrumentId}:${date}`; executedAt = earliest fill. Page shows "N fills" under qty, a faint dash for unknown held/term, "Term unknown" under the short/long stat when non-zero, and the footnote now covers the holding period too.
+    - Tests: one new (8 partial fills same day → 1 row, summed P&L) and the unknown-term expectations. Live FY 2026-27 is now 5 sells (100% win rate), net +19,512 INR, all of it term unknown.
+
+### 2026-11-27 — Realised P&L page, Overview card and FIFO sell attribution
+
+- Type: feature
+- Scope: `src/lib/returns/types.ts` (`ClosedPortion.sellEventId`), `src/lib/ledger/lots.ts`, `src/lib/views/realised.ts` (+ test), `src/app/(app)/realised/page.tsx`, `src/app/(app)/_overview/sections.tsx`, `src/app/(app)/page.tsx`, `src/components/shell/nav.tsx`, `docs/design/SYSTEM.md`
+
+Reasoning / RCA / research:
+    - FIFO, not the broker's weighted average: Indian capital-gains rules match sells to the earliest acquisition, and replay() already closes lots FIFO, so the realised view reuses those closed portions instead of re-matching. replay now stamps each portion with `sellEventId`, which turns "lots with closed bits" into "one row per sell" without a second matcher.
+    - P&L, percent, short/long split and the per-stock rollup are all in INR (cost at the buy-date rate, proceeds at the sell-date rate), the same convention as `positionPnl`; sell price and avg cost stay native. A sell spanning lots on both sides of the 12/24-month line is "mixed" and its INR is split per portion in the short/long totals.
+    - Default period is the Indian FY containing today in IST (`fyOf(isoInMarket(now, "INR"))`), because a UTC date flips FY 5.5 hours late on 31 Mar. FY list = FYs with sells plus the current one, so the default is always selectable.
+    - Coverage caveat: the ledger only has trades since the first Kite sync (12 Nov 2026) unless a Console tradebook is imported, so earlier FY figures are missing; the page meta says "Trades since ..." when the ledger starts inside the selected FY. Lots opened by that first sync are approximate openings at Kite's average, hence the footnote; their holding days and term are also lower bounds (dated at the sync, not the real buy).
+    - Mobile bottom bar was `PRIMARY.slice(0, 4)`: inserting Realised after Trades would have pushed Watchlist into More. Made the bottom set explicit by href so Realised lands in the More sheet as SYSTEM.md intends.
+
+Implementation summary:
+    - Pure `buildRealisedView(inputs, actor, filters, now)` reuses `loadTradesInputs()`; amounts (qty, proceeds, cost, P&L money) are in `REALISED_POLICY` / `REALISED_STOCK_POLICY` / `REALISED_SUMMARY_POLICY`, prices and percents stay, same as holdings.
+    - 13 new unit tests (FIFO across lots, partial sell, FY boundary, IST midnight default, filters, term per market, supersession, aggregates, redaction, USD fx) plus a replay test for `sellEventId`.
+    - Cross-checked FY 2026-27 against an independent FIFO over the live ledger: net +19,511.60 INR (9.89%), 20 sells, all winners; ANGELONE +4,274.10, MCX +2,057.90.
+
+Follow-ups deferred:
+    - One row per sell event means one row per Kite partial fill (8 ANGELONE rows on 17 Nov). Trades combines fills per instrument and day; doing the same here would make "Sells" and win rate count orders, not fills.
+    - A sell clamped to zero by an oversell has no cost basis and no row.
+
 ### 2026-11-27 — Cron Worker moved from Wrangler to Cloudflare's cf CLI
 
 - Type: chore
