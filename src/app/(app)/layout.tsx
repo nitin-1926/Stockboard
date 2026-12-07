@@ -6,10 +6,12 @@ import { Can } from "@/components/can";
 import { LiveRefresh } from "@/components/live-refresh";
 import { formatAsOf } from "@/components/money";
 import { MobileNav, TopNav } from "@/components/shell/nav";
+import { SyncButton } from "@/components/shell/sync-button";
 import { SignOutButton } from "@/components/shell/sign-out-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { getActor } from "@/lib/auth/access";
+import { lastCompletedAt } from "@/lib/jobs/handler";
 import { isMarketOpen } from "@/lib/jobs/schedule";
 import { cn } from "@/lib/utils";
 import { type Banner, getConnectionsView } from "@/lib/views/connections";
@@ -42,6 +44,9 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           <div className="ml-auto flex items-center gap-1">
             <Suspense fallback={null}>
               <MarketStatus />
+            </Suspense>
+            <Suspense fallback={null}>
+              <SyncControl />
             </Suspense>
             <ThemeToggle />
             {owner(
@@ -112,6 +117,14 @@ function Brand() {
       Stockboard
     </Link>
   );
+}
+
+/** Sync now for anyone who can see the app; the last completed Kite sync goes in its tooltip. */
+async function SyncControl() {
+  const actor = await getActor();
+  if ("denied" in actor) return null;
+  const last = await lastCompletedAt("kite-sync");
+  return <SyncButton lastSyncedAt={last?.toISOString() ?? null} />;
 }
 
 /** Real state only: NSE / NYSE open or closed, from the exchange calendars in jobs/schedule. */
