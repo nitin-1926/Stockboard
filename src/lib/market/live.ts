@@ -8,7 +8,7 @@ import { inArray, sql } from "drizzle-orm";
 import { after } from "next/server";
 import { db } from "@/db";
 import { type instruments, priceLatest, settings } from "@/db/schema";
-import { type ConnectionStatus, getConnection } from "@/lib/brokers/connections";
+import { type ConnectionStatus, getConnection, kiteCredentialsReadable } from "@/lib/brokers/connections";
 import { lastCompletedAt, runJob } from "@/lib/jobs/handler";
 import { isMarketOpen } from "@/lib/jobs/schedule";
 import { withKite } from "@/lib/mcp/kite/auth";
@@ -63,7 +63,7 @@ const inflight = new Map<string, Promise<FreshStatus>>();
  * (DB clock), so parallel serverless instances don't stampede Yahoo/Kite.
  * ponytail: one settings row per distinct set (a few: holdings, watchlist); prune if sets churn.
  */
-async function claim(key: string, ms = GUARD_MS): Promise<boolean> {
+export async function claim(key: string, ms = GUARD_MS): Promise<boolean> {
   const rows = await db
     .insert(settings)
     .values({ key, value: {} })
@@ -150,6 +150,17 @@ function sessionReset(now: Date): number {
   return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) + 30 * 60_000;
 }
 
+/** Connected, token unexpired, and proved (login or sync) after today's 06:00 IST session reset. */
+export function kiteSessionUsable(s: KiteHealState, now: Date): boolean {
+  const reset = sessionReset(now);
+  const sinceReset = (d: Date | null) => d != null && d.getTime() >= reset;
+  return (
+    s.status === "connected" &&
+    !(s.tokenExpiresAt && s.tokenExpiresAt.getTime() <= now.getTime()) &&
+    (sinceReset(s.lastLoginAt) || sinceReset(s.lastSyncAt))
+  );
+}
+
 /**
  * Which Kite job a render during NSE hours should start, if any. The session is usable when it is
  * connected, its token unexpired, and something proved it after today's 06:00 IST reset (a completed
@@ -158,13 +169,7 @@ function sessionReset(now: Date): number {
  */
 export function kiteHealAction(s: KiteHealState, now: Date): "kite-login" | "kite-sync" | null {
   if (!isMarketOpen("IN", now) || !s.credentialsSet) return null;
-  const reset = sessionReset(now);
-  const sinceReset = (d: Date | null) => d != null && d.getTime() >= reset;
-  const usable =
-    s.status === "connected" &&
-    !(s.tokenExpiresAt && s.tokenExpiresAt.getTime() <= now.getTime()) &&
-    (sinceReset(s.lastLoginAt) || sinceReset(s.lastSyncAt));
-  if (!usable) return "kite-login";
+  if (!kiteSessionUsable(s, now)) return "kite-login";
   if (!s.lastSyncAt || s.lastSyncAt.getTime() < now.getTime() - SYNC_MAX_AGE_MS) return "kite-sync";
   return null;
 }
@@ -179,7 +184,10 @@ async function healKite(now: Date) {
     lastCompletedAt("kite-sync"),
   ]);
   const job = kiteHealAction({ ...conn, lastLoginAt, lastSyncAt }, now);
-  if (!job || !(await claim(`kite_heal:${job}`, HEAL_RETRY_MS[job]))) return;
+  if (!job) return;
+  // Local dev shares prod's DB but not its encryption key: a job here could only fail and mark the shared connection.
+  if (conn.credentialsSet && !(await kiteCredentialsReadable())) return;
+  if (!(await claim(`kite_heal:${job}`, HEAL_RETRY_MS[job]))) return;
   // Lazy: registry → prices-intraday → this module.
   const { registry } = await import("@/lib/jobs/registry");
   const r = await runJob(job, registry[job]); // overlap guard + sync_runs row

@@ -54,7 +54,8 @@ const chart = vi.fn();
 vi.mock("./yahoo", async (orig) => ({ ...(await orig<typeof import("./yahoo")>()), spark, chart }));
 
 const getConnection = vi.fn();
-vi.mock("@/lib/brokers/connections", () => ({ getConnection, setStatus: vi.fn() }));
+const kiteCredentialsReadable = vi.fn(async () => true);
+vi.mock("@/lib/brokers/connections", () => ({ getConnection, kiteCredentialsReadable, setStatus: vi.fn() }));
 const getOhlc = vi.fn();
 vi.mock("@/lib/mcp/kite/tools", () => ({ getOhlc }));
 const withKite = vi.fn(async (fn: (call: unknown) => unknown) => fn({}));
@@ -293,6 +294,15 @@ describe("Kite self-heal", () => {
     await ensureFresh([mk("A")], { now: OPEN });
     await afterCallbacks().at(-1)!();
     expect(runJob).toHaveBeenCalledWith("kite-sync", "SYNC_FN");
+  });
+
+  it("stored secrets this deployment can't decrypt (local dev on prod's DB) → no job, nothing claimed", async () => {
+    getConnection.mockResolvedValue({ status: "stale", tokenExpiresAt: null, credentialsSet: true });
+    kiteCredentialsReadable.mockResolvedValueOnce(false);
+    await ensureFresh([mk("A")], { now: OPEN });
+    await afterCallbacks().at(-1)!();
+    expect(runJob).not.toHaveBeenCalled();
+    expect(state.claimed.filter((k: string) => k.startsWith("kite_heal"))).toEqual([]);
   });
 
   it("throttle claim held by another attempt → no job; US-only or closed renders schedule nothing", async () => {
