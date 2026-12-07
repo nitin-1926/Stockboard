@@ -68,6 +68,18 @@ New entries go at the **top** of the Log section (reverse chronological).
 
 ## Log
 
+### 2026-12-07 — "Sync now" in the header for everyone
+
+- Type: feature
+- Scope: `src/lib/jobs/sync-now.ts` (+ test, new), `src/app/(app)/sync-actions.ts` (new), `src/components/shell/sync-button.tsx` (new), `src/app/(app)/layout.tsx`, `src/lib/market/live.ts` (+ test), trades page (owner-only sync button removed)
+- Owner request: a sync button on the main header that anyone with the link can use to fetch the latest data immediately.
+
+Reasoning / RCA / research:
+    - Anyone who can open the app (owner, invitee, share-link viewer) may trigger it. Kite access is read-only and the action takes no input, so the risk is load, not data. A sync finished within the last minute answers "already up to date" without touching Kite; a running login/sync answers "already running"; a 45 s DB claim stops parallel clicks across instances.
+    - One click = Kite login first if today's session is unusable (it chains the sync), else the sync; then prices-intraday (Kite quotes first) for open markets. Views compute on read, so `revalidatePath("/", "layout")` + `router.refresh()` show new values at once.
+    - Found while testing: local dev shares the production DB but not its encryption key, so the page-load self-heal (and this button) running locally would fail and mark the shared Kite connection failed. Both now skip when stored credentials can't be decrypted in the current deployment.
+    - The trades page's owner-only Sync now button is removed: the header covers it for everyone.
+
 ### 2026-11-27 — Buckets follow stocks: every past and future trade of a stock counts (bucket_instruments)
 
 - Type: feature
