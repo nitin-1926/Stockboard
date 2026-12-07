@@ -6,10 +6,8 @@ import { ExportMenu } from "@/components/export-menu";
 import { type Ccy, formatDate, formatQty, Money } from "@/components/money";
 import { PageHeader } from "@/components/page-header";
 import { Panel, PanelHeader, Stat, Tag, Ticker } from "@/components/panel";
-import { Can } from "@/components/can";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getDailyTradesView, type DailyTradeRowDto } from "@/lib/views/trades";
-import { SyncNowButton } from "./sync-button";
 
 // Buys and sells only (broker fills, tradebook imports). Today first, then the last 30 days.
 export default function TradesPage() {
@@ -66,16 +64,7 @@ async function Trades() {
       <PageHeader
         title="Trades"
         meta={`Today, ${formatDate(today.date)}`}
-        actions={
-          <>
-            <Suspense fallback={null}>
-              <Can action="manage">
-                <SyncNowButton />
-              </Can>
-            </Suspense>
-            <ExportMenu kind="trades" />
-          </>
-        }
+        actions={<ExportMenu kind="trades" />}
       />
 
       <Panel aria-labelledby="today">
