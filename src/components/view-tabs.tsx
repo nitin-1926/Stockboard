@@ -16,7 +16,7 @@ export function ViewTabs({ label, tabs }: { label: string; tabs: { value: string
           <Tabs.Trigger
             key={t.value}
             value={t.value}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-[5px] px-3 text-[13px] font-medium whitespace-nowrap text-muted-foreground tabular-nums transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-xs data-[state=active]:ring-1 data-[state=active]:ring-border md:min-h-7"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-sm px-3 text-[13px] font-medium whitespace-nowrap text-muted-foreground tabular-nums transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-xs data-[state=active]:ring-1 data-[state=active]:ring-border md:min-h-7"
           >
             {t.label}
           </Tabs.Trigger>

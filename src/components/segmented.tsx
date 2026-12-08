@@ -12,7 +12,7 @@ export function Segmented({ label, options }: { label: string; options: { label:
           scroll={false}
           aria-current={o.active ? "page" : undefined}
           className={cn(
-            "inline-flex min-h-10 items-center rounded-[5px] px-3 text-[13px] font-medium tabular-nums transition-colors md:min-h-7",
+            "inline-flex min-h-10 items-center rounded-sm px-3 text-[13px] font-medium tabular-nums transition-colors md:min-h-7",
             o.active ? "bg-card text-foreground shadow-xs ring-1 ring-border" : "text-muted-foreground hover:text-foreground",
           )}
         >
