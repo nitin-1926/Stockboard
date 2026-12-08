@@ -17,12 +17,12 @@ Neutrals are warm graphite (oklch hue 85, chroma <= 0.006). Never blue-tinted.
 
 | token | light | dark | use |
 |---|---|---|---|
-| background | 0.982 | 0.145 | page |
-| card | 0.997 | 0.175 | Panel surface |
-| muted | 0.955 | 0.205 | hover row, segmented track |
+| background | 0.982 | 0.18 | page |
+| card | 0.997 | 0.21 | Panel surface |
+| muted | 0.955 | 0.25 | hover row, segmented track |
 | foreground | 0.18 | 0.955 | primary text |
 | muted-foreground | 0.47 | 0.69 | labels, secondary |
-| faint | 0.6 | 0.52 | tertiary meta (timestamps) |
+| faint | 0.55 | 0.62 | tertiary meta (timestamps); kept at 4.5:1 on cards |
 | border | fg / 9% | white / 8% | hairlines |
 | brand | saffron 0.66 0.16 62 | 0.80 0.15 75 | active nav, focus ring, chart line, live state |
 | gain | 0.53 0.15 152 | 0.78 0.17 152 | up |
@@ -30,7 +30,11 @@ Neutrals are warm graphite (oklch hue 85, chroma <= 0.006). Never blue-tinted.
 
 Colorblind palette (`data-palette="cb"`): gain blue, loss orange.
 
-Radius: one scale. `--radius: 0.375rem` (6px). Panels 8px (`rounded-lg`), controls 6px (`rounded-md`), tags 4px (`rounded-sm`). No pills except the live indicator.
+Radius: one scale. `--radius: 0.375rem` (6px); `--radius-lg/md/sm` = radius +2px / radius / -2px. Panels 8px (`rounded-lg`), controls and inputs 6px (`rounded-md`), tags and segments inside a track 4px (`rounded-sm`). No pills except the live indicator.
+
+Icons: lucide, one stroke (1.75, set globally on `svg.lucide`).
+
+Touch: buttons and inputs are 40px tall below `md` (button/input size variants), 32px from `md` up.
 
 Shadows: none on panels. Popovers/menus: `shadow-lg` tinted, 1px border.
 
