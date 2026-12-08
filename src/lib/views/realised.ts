@@ -120,6 +120,8 @@ export interface RealisedView {
   currentFy: string;
   /** FYs with sells plus the current one, newest first. */
   fys: string[];
+  /** Markets with any sell, whatever the filters. */
+  markets: ("IN" | "US")[];
   /** Earliest live ledger event: figures before it are missing. */
   ledgerSince: ISODate | null;
   /** Newest first. */
@@ -306,6 +308,7 @@ export function buildRealisedView(inputs: TradesInputs, actor: Actor, f: Realise
     outcome,
     currentFy,
     fys,
+    markets: [...new Set(all.map((b) => b.row.market))].sort(),
     ledgerSince,
     rows: rows.map((r) => redactForActor(actor, r, REALISED_POLICY)),
     stocks: rollup(rows).map((s) => redactForActor(actor, s, REALISED_STOCK_POLICY)),
