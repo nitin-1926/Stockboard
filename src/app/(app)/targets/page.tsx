@@ -152,7 +152,9 @@ async function Targets({ searchParams }: { searchParams: PageProps<"/targets">["
       {view.scorecard.length > 0 && <Scorecard rows={view.scorecard} />}
 
       {all.length === 0 ? (
-        <EmptyState icon={TargetIcon} title="No targets yet" className="flex-row items-center gap-3 py-6" />
+        <EmptyState icon={TargetIcon} title="No targets yet" className="flex-row items-center gap-3 py-6">
+          A target or stop price on any stock, checked after every close
+        </EmptyState>
       ) : (
         <div className="flex flex-col gap-3">
           <div>
