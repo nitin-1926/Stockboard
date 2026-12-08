@@ -18,6 +18,7 @@ import { Panel, PanelHeader, Stat, Tag, Ticker } from "@/components/panel";
 import { type Column, DataTable } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ViewTabs } from "@/components/view-tabs";
 import {
   type BucketChart,
   type BucketDetail,
@@ -32,20 +33,23 @@ import {
 } from "../controls";
 import { AlphaFigure, headline, XirrFigure } from "../figures";
 
-type Member = {
+/** A row of the Holding or Paper tab. */
+type Position = {
   id: string;
   instrumentId: string;
   symbol: string;
   name: string;
   currency: Ccy;
   since: string;
-  status: "Holding" | "Sold" | "Paper";
   /** Absent: hidden amounts; null: not applicable (paper). */
   qty?: number | null;
+  /** Paper: price when added. */
   avgCost: number | null;
+  price: number | null;
   valueInr?: number | null;
+  /** Holding: unrealised only (booked profit sits in Booked). */
   pnlInr?: number | null;
-  returnPct: number | null;
+  pnlPct: number | null;
   skipped: string | null;
   canRemove: boolean;
   label: string;
@@ -141,9 +145,8 @@ async function Bucket({
         <>
           {hasMoney && <Summary b={b} />}
           {b.followed.length > 0 && <Stocks b={b} />}
+          <Positions b={b} />
           {b.chart && <ChartPanel chart={b.chart} />}
-          <Members b={b} />
-          {b.activity.length > 0 && <Activity b={b} />}
         </>
       )}
     </div>
@@ -296,72 +299,109 @@ function ChartPanel({ chart }: { chart: BucketChart }) {
   );
 }
 
-const held = (status: string): Member["status"] =>
-  status === "sold" ? "Sold" : "Holding";
+/** Open positions: followed stocks still held (one row each), then explicit lots still open. */
+function holdingRows(b: BucketDetail): Position[] {
+  const stocks: Position[] = b.stocks
+    .filter((m) => m.status === "holding")
+    .map((m) => ({
+      id: `stock:${m.instrumentId}`,
+      instrumentId: m.instrumentId,
+      symbol: m.symbol,
+      name: m.name,
+      currency: m.currency,
+      since: m.since,
+      qty: m.openQty,
+      avgCost: m.avgCost,
+      price: m.price,
+      valueInr: m.valueInr,
+      pnlInr: m.unrealizedInr,
+      pnlPct: m.unrealizedPct,
+      skipped: null,
+      canRemove: false,
+      label: m.symbol,
+    }));
+  const lots: Position[] = b.realMembers
+    .filter((m) => m.status !== "sold")
+    .map((m) => ({
+      id: m.id,
+      instrumentId: m.instrumentId,
+      symbol: m.symbol,
+      name: m.name,
+      currency: m.currency,
+      since: m.boughtOn,
+      qty: m.openQty,
+      avgCost: m.buyPrice,
+      price: m.price,
+      valueInr: m.valueInr,
+      pnlInr: m.unrealizedInr,
+      pnlPct: m.unrealizedPct,
+      skipped: null,
+      canRemove: m.canRemove,
+      label: `${m.symbol} (${formatDate(m.boughtOn)})`,
+    }));
+  return [...stocks, ...lots];
+}
 
-/** Followed stocks (one row each, all their lots), then explicit lots, then paper. */
-function members(b: BucketDetail): Member[] {
-  const stocks: Member[] = b.stocks.map((m) => ({
-    id: `stock:${m.instrumentId}`,
-    instrumentId: m.instrumentId,
-    symbol: m.symbol,
-    name: m.name,
-    currency: m.currency,
-    since: m.since,
-    status: held(m.status),
-    qty: m.openQty,
-    avgCost: m.avgCost,
-    valueInr: m.valueInr,
-    pnlInr: m.pnlInr,
-    returnPct: m.returnPct,
-    skipped: null,
-    canRemove: false,
-    label: m.symbol,
-  }));
-  const lots: Member[] = b.realMembers.map((m) => ({
-    id: m.id,
-    instrumentId: m.instrumentId,
-    symbol: m.symbol,
-    name: m.name,
-    currency: m.currency,
-    since: m.boughtOn,
-    status: held(m.status),
-    qty: m.openQty,
-    avgCost: m.buyPrice,
-    valueInr: m.valueInr,
-    pnlInr: m.pnlInr,
-    returnPct: m.returnPct,
-    skipped: null,
-    canRemove: m.canRemove,
-    label: `${m.symbol} (${formatDate(m.boughtOn)})`,
-  }));
-  const paper: Member[] = b.paperMembers.map((m) => ({
+function paperRows(b: BucketDetail): Position[] {
+  return b.paperMembers.map((m) => ({
     id: m.id,
     instrumentId: m.instrumentId,
     symbol: m.symbol,
     name: m.name,
     currency: m.currency,
     since: m.addedOn,
-    status: "Paper",
     qty: null,
-    avgCost: null,
+    avgCost: m.priceAtAdd,
+    price: m.price,
     valueInr: null,
     pnlInr: null,
-    returnPct: m.skipped ? null : m.returnPct,
+    pnlPct: m.skipped ? null : m.returnPct,
     skipped: m.skipped,
     canRemove: m.canRemove,
     label: `${m.symbol} (paper)`,
   }));
-  return [...stocks, ...lots, ...paper];
 }
 
-function Pnl({ m, hidden }: { m: Member; hidden: boolean }) {
+/** Holding first; Booked and the full Activity only when asked for. Empty tabs are left out. */
+function Positions({ b }: { b: BucketDetail }) {
+  const holding = holdingRows(b);
+  const booked = b.activity.filter((a) => a.side === "sell");
+  const paper = paperRows(b);
+  const label = (text: string, n: number) => (
+    <>
+      {text} <span className="num text-faint">{n}</span>
+    </>
+  );
+  return (
+    <section aria-label="Positions">
+      <ViewTabs
+        label="Positions"
+        tabs={[
+          ...(holding.length
+            ? [{ value: "holding", label: label("Holding", holding.length), content: <PositionTable b={b} rows={holding} /> }]
+            : []),
+          ...(booked.length
+            ? [{ value: "booked", label: label("Booked", booked.length), content: <ActivityTable b={b} rows={booked} booked /> }]
+            : []),
+          ...(b.activity.length
+            ? [{ value: "activity", label: label("Activity", b.activity.length), content: <ActivityTable b={b} rows={b.activity} /> }]
+            : []),
+          ...(paper.length
+            ? [{ value: "paper", label: label("Paper", paper.length), content: <PositionTable b={b} rows={paper} paper /> }]
+            : []),
+        ]}
+      />
+    </section>
+  );
+}
+
+function Pnl({ m, hidden, paper }: { m: Position; hidden: boolean; paper?: boolean }) {
   if (m.skipped) return <Dash label={`Not counted: ${m.skipped}`} />;
-  if (hidden || m.status === "Paper") return <Delta value={m.returnPct} />;
+  if (hidden || paper) return <Delta value={m.pnlPct} />;
   return (
     <span className="inline-flex flex-col items-end">
       <Delta value={m.pnlInr} kind="money" />
-      <Delta value={m.returnPct} className="text-xs" />
+      <Delta value={m.pnlPct} className="text-xs" />
     </span>
   );
 }
@@ -385,20 +425,27 @@ function InstrumentLink({
   );
 }
 
-function Members({ b }: { b: BucketDetail }) {
-  const rows = members(b);
-  if (!rows.length) return null;
+function PositionTable({
+  b,
+  rows,
+  paper = false,
+}: {
+  b: BucketDetail;
+  rows: Position[];
+  paper?: boolean;
+}) {
   const hidden = b.amountsHidden;
+  const amounts = !hidden && !paper;
   const removable = rows.some((m) => m.canRemove);
-  const remove = (m: Member) =>
+  const remove = (m: Position) =>
     m.canRemove ? (
       <RemoveMember bucketId={b.id} memberId={m.id} label={m.label} />
     ) : null;
-  const num = (c: Omit<Column<Member>, "align">): Column<Member> => ({
+  const num = (c: Omit<Column<Position>, "align">): Column<Position> => ({
     ...c,
     align: "right",
   });
-  const columns: Column<Member>[] = [
+  const columns: Column<Position>[] = [
     {
       key: "symbol",
       header: "Instrument",
@@ -406,45 +453,54 @@ function Members({ b }: { b: BucketDetail }) {
         <InstrumentLink id={m.instrumentId} symbol={m.symbol} name={m.name} />
       ),
     },
-    { key: "status", header: "Status", cell: (m) => <Tag>{m.status}</Tag> },
     {
       key: "since",
-      header: "Since",
+      header: paper ? "Added" : "Since",
       cell: (m) => (
         <span className="num whitespace-nowrap text-faint">
           {formatDate(m.since)}
         </span>
       ),
     },
-    ...(hidden
-      ? []
-      : [
+    ...(amounts
+      ? [
           num({
             key: "qty",
             header: "Qty",
             cell: (m) => (m.qty == null ? <Dash /> : formatQty(m.qty)),
           }),
-        ]),
+        ]
+      : []),
     num({
       key: "avg",
-      header: "Avg cost",
+      header: paper ? "Added at" : "Avg cost",
       cell: (m) => (
         <Money value={m.avgCost} currency={m.currency} decimals={2} />
       ),
     }),
-    ...(hidden
-      ? []
-      : [
+    num({
+      key: "ltp",
+      header: "LTP",
+      cell: (m) =>
+        m.price == null ? (
+          <Dash label="No price" />
+        ) : (
+          <Money value={m.price} currency={m.currency} decimals={2} />
+        ),
+    }),
+    ...(amounts
+      ? [
           num({
             key: "value",
             header: "Current",
             cell: (m) => <Money value={m.valueInr} className="font-medium" />,
           }),
-        ]),
+        ]
+      : []),
     num({
       key: "pnl",
-      header: "P&L",
-      cell: (m) => <Pnl m={m} hidden={hidden} />,
+      header: paper ? "Return" : "Unrealised",
+      cell: (m) => <Pnl m={m} hidden={hidden} paper={paper} />,
     }),
     ...(removable
       ? [
@@ -453,64 +509,70 @@ function Members({ b }: { b: BucketDetail }) {
             header: "",
             className: "w-10",
             cell: remove,
-          } satisfies Column<Member>,
+          } satisfies Column<Position>,
         ]
       : []),
   ];
   return (
-    <section aria-labelledby="members" className="flex flex-col gap-3">
-      <h2 id="members" className="text-sm font-semibold">
-        Members{" "}
-        <span className="num font-normal text-faint">{rows.length}</span>
-      </h2>
-      <DataTable
-        caption="Members"
-        columns={columns}
-        rows={rows}
-        rowKey={(m) => m.id}
-        sort={{ key: "", dir: "asc" }}
-        hrefFor={() => `/buckets/${b.id}`}
-        mobileRow={(m) => (
-          <div className="flex items-center gap-1 py-3 pr-1 pl-4">
-            <Link
-              href={`/symbol/${m.instrumentId}`}
-              className="flex min-w-0 flex-1 flex-col gap-1"
-            >
-              <span className="flex items-baseline justify-between gap-3">
-                <span className="text-[13px] font-semibold tracking-[0.01em]">
-                  {m.symbol}
-                </span>
-                <span className="text-[13px] font-medium">
-                  {m.skipped || hidden || m.status === "Paper" ? (
-                    <Pnl m={m} hidden={hidden} />
-                  ) : (
-                    <Delta value={m.pnlInr} kind="money" />
-                  )}
-                </span>
+    <DataTable
+      caption={paper ? "Paper" : "Holding"}
+      columns={columns}
+      rows={rows}
+      rowKey={(m) => m.id}
+      sort={{ key: "", dir: "asc" }}
+      hrefFor={() => `/buckets/${b.id}`}
+      mobileRow={(m) => (
+        <div className="flex items-center gap-1 py-3 pr-1 pl-4">
+          <Link
+            href={`/symbol/${m.instrumentId}`}
+            className="flex min-w-0 flex-1 flex-col gap-1"
+          >
+            <span className="flex items-baseline justify-between gap-3">
+              <span className="text-[13px] font-semibold tracking-[0.01em]">
+                {m.symbol}
               </span>
-              <span className="flex items-baseline justify-between gap-3 text-xs text-faint">
-                <span>
-                  {m.status}, {formatDate(m.since)}
-                </span>
-                {!hidden && m.status === "Holding" && m.valueInr != null && (
-                  <Money value={m.valueInr} />
+              <span className="text-[13px] font-medium">
+                {m.skipped || !amounts ? (
+                  <Pnl m={m} hidden={hidden} paper={paper} />
+                ) : (
+                  <Delta value={m.pnlInr} kind="money" />
                 )}
               </span>
-            </Link>
-            {remove(m)}
-          </div>
-        )}
-        footer={
-          b.real.unpriced > 0 && (
-            <p className="text-xs text-faint">
-              {b.real.unpriced} unpriced{" "}
-              {b.real.unpriced === 1 ? "lot is" : "lots are"} left out of the
-              totals.
-            </p>
-          )
-        }
-      />
-    </section>
+            </span>
+            <span className="flex items-baseline justify-between gap-3 text-xs text-faint">
+              <span className="num">
+                {amounts && m.qty != null ? (
+                  <>
+                    {formatQty(m.qty)} ×{" "}
+                    <Money value={m.avgCost} currency={m.currency} decimals={2} />
+                  </>
+                ) : (
+                  <>
+                    {paper ? "Added" : "Since"} {formatDate(m.since)}
+                  </>
+                )}
+              </span>
+              {amounts ? (
+                m.valueInr != null && <Money value={m.valueInr} />
+              ) : (
+                !m.skipped && <Delta value={m.pnlPct} />
+              )}
+            </span>
+          </Link>
+          {remove(m)}
+        </div>
+      )}
+      footer={
+        !paper &&
+        b.real.unpriced > 0 && (
+          <p className="text-xs text-faint">
+            {b.real.unpriced} unpriced{" "}
+            {b.real.unpriced === 1 ? "lot is" : "lots are"} left out of the
+            totals.
+          </p>
+        )
+      }
+    />
   );
 }
 
@@ -537,7 +599,16 @@ function Realised({ a, hidden }: { a: ActivityRow; hidden: boolean }) {
   );
 }
 
-function Activity({ b }: { b: BucketDetail }) {
+/** Every trade, or (`booked`) only the sells with the profit they locked in. */
+function ActivityTable({
+  b,
+  rows,
+  booked = false,
+}: {
+  b: BucketDetail;
+  rows: ActivityRow[];
+  booked?: boolean;
+}) {
   const hidden = b.amountsHidden;
   const num = (c: Omit<Column<ActivityRow>, "align">): Column<ActivityRow> => ({
     ...c,
@@ -546,14 +617,22 @@ function Activity({ b }: { b: BucketDetail }) {
   const columns: Column<ActivityRow>[] = [
     {
       key: "date",
-      header: "Date",
+      header: booked ? "Sold on" : "Date",
       cell: (a) => (
         <span className="num whitespace-nowrap text-muted-foreground">
           {formatDate(a.date)}
         </span>
       ),
     },
-    { key: "side", header: "Side", cell: (a) => <SideTag side={a.side} /> },
+    ...(booked
+      ? []
+      : [
+          {
+            key: "side",
+            header: "Side",
+            cell: (a) => <SideTag side={a.side} />,
+          } satisfies Column<ActivityRow>,
+        ]),
     {
       key: "symbol",
       header: "Instrument",
@@ -581,7 +660,7 @@ function Activity({ b }: { b: BucketDetail }) {
         ]),
     num({
       key: "price",
-      header: "Price",
+      header: booked ? "Sold at" : "Price",
       cell: (a) => <Money value={a.price} currency={a.currency} decimals={2} />,
     }),
     ...(hidden
@@ -589,7 +668,7 @@ function Activity({ b }: { b: BucketDetail }) {
       : [
           num({
             key: "value",
-            header: "Value",
+            header: booked ? "Sold for" : "Value",
             cell: (a) => (
               <Money value={a.value} currency={a.currency} decimals={2} />
             ),
@@ -602,54 +681,48 @@ function Activity({ b }: { b: BucketDetail }) {
     }),
   ];
   return (
-    <section aria-labelledby="activity" className="flex flex-col gap-3">
-      <h2 id="activity" className="text-sm font-semibold">
-        Activity{" "}
-        <span className="num font-normal text-faint">{b.activity.length}</span>
-      </h2>
-      <DataTable
-        caption="Activity"
-        columns={columns}
-        rows={b.activity}
-        rowKey={(a) => a.id}
-        sort={{ key: "", dir: "desc" }}
-        hrefFor={() => `/buckets/${b.id}`}
-        mobileRow={(a) => (
-          <Link
-            href={`/symbol/${a.instrumentId}`}
-            className="flex items-center justify-between gap-3 px-4 py-3"
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <SideTag side={a.side} />
-              <span className="flex min-w-0 flex-col">
-                <span className="text-[13px] font-semibold tracking-[0.01em]">
-                  {a.symbol}
-                </span>
-                <span className="text-xs text-faint">{formatDate(a.date)}</span>
+    <DataTable
+      caption={booked ? "Booked" : "Activity"}
+      columns={columns}
+      rows={rows}
+      rowKey={(a) => a.id}
+      sort={{ key: "", dir: "desc" }}
+      hrefFor={() => `/buckets/${b.id}`}
+      mobileRow={(a) => (
+        <Link
+          href={`/symbol/${a.instrumentId}`}
+          className="flex items-center justify-between gap-3 px-4 py-3"
+        >
+          <span className="flex min-w-0 items-center gap-3">
+            {!booked && <SideTag side={a.side} />}
+            <span className="flex min-w-0 flex-col">
+              <span className="text-[13px] font-semibold tracking-[0.01em]">
+                {a.symbol}
               </span>
+              <span className="text-xs text-faint">{formatDate(a.date)}</span>
             </span>
-            <span className="flex flex-col items-end text-right text-[13px]">
-              {a.side === "sell" ? (
-                <Realised a={a} hidden={hidden} />
-              ) : (
-                !hidden && (
-                  <Money
-                    value={a.value}
-                    currency={a.currency}
-                    decimals={2}
-                    className="font-medium"
-                  />
-                )
-              )}
-              <span className="num text-xs text-muted-foreground">
-                {a.qty != null && <>{formatQty(a.qty)} × </>}
-                <Money value={a.price} currency={a.currency} decimals={2} />
-              </span>
+          </span>
+          <span className="flex flex-col items-end text-right text-[13px]">
+            {a.side === "sell" ? (
+              <Realised a={a} hidden={hidden} />
+            ) : (
+              !hidden && (
+                <Money
+                  value={a.value}
+                  currency={a.currency}
+                  decimals={2}
+                  className="font-medium"
+                />
+              )
+            )}
+            <span className="num text-xs text-muted-foreground">
+              {a.qty != null && <>{formatQty(a.qty)} × </>}
+              <Money value={a.price} currency={a.currency} decimals={2} />
             </span>
-          </Link>
-        )}
-      />
-    </section>
+          </span>
+        </Link>
+      )}
+    />
   );
 }
 
