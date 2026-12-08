@@ -110,8 +110,10 @@ async function Realised({ searchParams }: { searchParams: PageProps<"/realised">
               label="Financial year"
               options={[...v.fys.map((fy) => ({ label: `FY ${fy}`, href: href({ fy }), active: s.fy === fy })), { label: "All", href: href({ fy: "all" }), active: s.fy === "all" }]}
             />
-            <Segmented
-              label="Market"
+            {/* One market traded: the filter would only offer an empty view. */}
+            {(v.markets.length > 1 || s.market !== "all") && (
+              <Segmented
+                label="Market"
               options={(
                 [
                   ["all", "All"],
@@ -119,7 +121,8 @@ async function Realised({ searchParams }: { searchParams: PageProps<"/realised">
                   ["us", "US"],
                 ] as const
               ).map(([k, l]) => ({ label: l, href: href({ market: k }), active: s.market === k }))}
-            />
+              />
+            )}
             <Segmented
               label="Outcome"
               options={(
