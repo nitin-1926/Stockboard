@@ -212,7 +212,8 @@ function SummaryStrip({ s, hidden }: { s: RealisedSummaryDto; hidden: boolean })
           {s.winRate != null && <span className="text-xs font-normal text-muted-foreground">{formatPercent(s.winRate, 0)} win rate</span>}
         </span>
       </Stat>
-      {!hidden && (
+      {/* Only once some sell has a known holding period: all-unknown would read as ₹0 / ₹0. */}
+      {!hidden && (!!s.shortTermInr || !!s.longTermInr) && (
         <Stat label="Short / long term">
           <span className="flex flex-wrap items-baseline gap-x-1.5">
             <Delta value={s.shortTermInr} kind="money" />
