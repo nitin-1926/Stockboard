@@ -347,7 +347,7 @@ function SellMobileRow({ r, hidden }: { r: RealisedRowDto; hidden: boolean }) {
       </div>
       <div className="num flex items-center justify-between gap-4 text-xs text-faint">
         <span className="truncate">
-          {formatDate(r.date)}, {r.qty != null ? `${formatQty(r.qty)} @ ` : "at "}
+          {formatDate(r.date)}, {r.qty != null ? `${formatQty(r.qty)} × ` : "at "}
           <Money value={r.sellPrice} currency={r.currency} decimals={2} />
           {r.fills > 1 && `, ${r.fills} fills`}
         </span>
