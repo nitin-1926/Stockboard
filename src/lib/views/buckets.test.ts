@@ -98,6 +98,12 @@ describe("buildBucketsView", () => {
     expect(b.real.realizedPct).toBeCloseTo(0.25, 9);
     expect(b.real.useAbsolute).toBe(true); // under a year → absolute, no XIRR
     expect(b.real.xirr).toBeNull();
+    // Per row: the open lot's unrealised % is over its own cost; the sold lot has none.
+    const rows = buildBucketDetail(base(), owner, "b1")!.realMembers;
+    expect(rows.map((r) => [r.status, r.unrealizedInr, r.unrealizedPct])).toEqual([
+      ["open", 200, 0.2],
+      ["sold", 0, null],
+    ]);
   });
 
   it("paper members: equal-weighted, separate, and never in money totals", () => {
@@ -267,6 +273,8 @@ describe("followed stocks", () => {
       expect.objectContaining({ instrumentId: "F", status: "holding", openQty: 5, avgCost: 150, valueInr: 900, pnlInr: 1400, since: "2026-01-02" }),
     ]);
     expect(d.stocks[0].returnPct).toBeCloseTo(1400 / 2500, 9);
+    // Holding view: only the 5 shares still held (cost 750, value 900), no realised in it.
+    expect(d.stocks[0]).toMatchObject({ unrealizedInr: 150, unrealizedPct: 150 / 750 });
     expect(d.realized.inr).toBeCloseTo(1250);
     expect(d.realized.pct).toBeCloseTo(1250 / 1750, 9); // over the cost of the 15 sold
     expect(d.unrealized).toEqual({ inr: 150, pct: 150 / 750 });
@@ -306,7 +314,7 @@ describe("followed stocks", () => {
     expect(d.activity[0]).toMatchObject({ value: 700, realizedInr: -50, realizedPct: -50 / 750, fills: 1 });
     expect(d.activity[1]).toMatchObject({ value: 3000, realizedInr: 1250 });
     expect(d.activity[2]).toMatchObject({ realizedInr: null, realizedPct: null });
-    expect(d.stocks[0]).toMatchObject({ status: "sold", openQty: 0, avgCost: null, valueInr: 0 });
+    expect(d.stocks[0]).toMatchObject({ status: "sold", openQty: 0, avgCost: null, valueInr: 0, unrealizedInr: 0, unrealizedPct: null });
   });
 
   it("partial fills of one day merge into one row per side (Kite reports each fill)", () => {
@@ -365,7 +373,7 @@ describe("followed stocks", () => {
   it("hide-amounts: no money or quantity in stocks, activity or the P&L figures; % and prices stay", () => {
     const d = buildBucketDetail(followed(), hidden, "b1")!;
     for (const k of STOCK_POLICY) expect(d.stocks[0]).not.toHaveProperty(k);
-    expect(d.stocks[0]).toMatchObject({ avgCost: 150, price: 180, status: "holding" });
+    expect(d.stocks[0]).toMatchObject({ avgCost: 150, price: 180, status: "holding", unrealizedPct: 0.2 });
     for (const a of d.activity) for (const k of ACTIVITY_POLICY) expect(a).not.toHaveProperty(k);
     expect(d.activity[0]).toMatchObject({ side: "sell", price: 200 });
     expect(d.activity[0].realizedPct).toBeCloseTo(1250 / 1750, 9);

@@ -225,6 +225,8 @@ export interface RealMemberRow {
   valueInr: number | null;
   realizedInr: number;
   unrealizedInr: number | null;
+  /** unrealizedInr / cost of the shares still held; null once sold or unpriced. */
+  unrealizedPct: number | null;
   dividendsInr: number;
   /** realized + unrealized + net dividends; null when unpriced. */
   pnlInr: number | null;
@@ -263,8 +265,12 @@ export interface StockRow {
   pnlInr: number | null;
   /** pnlInr / all money put into the stock. */
   returnPct: number | null;
+  /** Shares still held: value − their cost, INR (no realised, no dividends); null when unpriced. */
+  unrealizedInr: number | null;
+  /** unrealizedInr / cost of the shares still held; null once all are sold. */
+  unrealizedPct: number | null;
 }
-export const STOCK_POLICY = ["openQty", "valueInr", "pnlInr"] as const satisfies FieldPolicy<StockRow>;
+export const STOCK_POLICY = ["openQty", "valueInr", "pnlInr", "unrealizedInr"] as const satisfies FieldPolicy<StockRow>;
 
 export interface FollowedStock {
   instrumentId: string;
@@ -478,6 +484,7 @@ function realCalc(
       valueInr: unpriced ? null : p.valueInr,
       realizedInr: p.realizedInr,
       unrealizedInr: unpriced ? null : p.unrealizedInr,
+      unrealizedPct: unpriced ? null : ratio(p.unrealizedInr, p.costInr),
       dividendsInr: p.dividendsNetInr,
       pnlInr: unpriced ? null : p.totalReturnInr,
       returnPct: unpriced ? null : ratio(p.totalReturnInr, costInr),
@@ -585,6 +592,8 @@ function stockRow(calcs: RealCalc[], asOf: ISODate): StockRow {
     valueInr: unpriced ? null : p.valueInr,
     pnlInr: unpriced ? null : p.totalReturnInr,
     returnPct: unpriced ? null : ratio(p.totalReturnInr, lots.reduce((s, l) => s + l.qty * l.costPerShare * l.fxRateAtOpen, 0)),
+    unrealizedInr: unpriced ? null : p.unrealizedInr,
+    unrealizedPct: unpriced ? null : ratio(p.unrealizedInr, p.costInr),
   };
 }
 
