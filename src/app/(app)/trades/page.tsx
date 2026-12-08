@@ -1,6 +1,6 @@
 import { ArrowLeftRightIcon } from "lucide-react";
 import Link from "next/link";
-import { Suspense } from "react";
+import { type ReactNode, Suspense } from "react";
 import { EmptyState } from "@/components/empty-state";
 import { ExportMenu } from "@/components/export-menu";
 import { type Ccy, formatDate, formatQty, Money } from "@/components/money";
@@ -85,25 +85,23 @@ async function Trades() {
                 </Stat>
               </dl>
             )}
-            <TradeTable rows={todayLines} withTime />
+            <TradeTable groups={[{ key: today.date, rows: todayLines }]} withTime />
           </>
         )}
       </Panel>
 
       {earlier.length > 0 && (
-        <section aria-labelledby="earlier" className="flex flex-col gap-3">
-          <h2 id="earlier" className="text-sm font-semibold">
-            Last 30 days
-          </h2>
-          {earlier.map((day) => (
-            <Panel key={day.date} aria-label={formatDate(day.date)}>
-              <PanelHeader title={formatDate(day.date)}>
-                {!v.amountsHidden && <DayTotals rows={day.rows} />}
-              </PanelHeader>
-              <TradeTable rows={combine(day.rows)} />
-            </Panel>
-          ))}
-        </section>
+        <Panel aria-labelledby="earlier">
+          <PanelHeader id="earlier" title="Last 30 days" />
+          <TradeTable
+            groups={earlier.map((day) => ({
+              key: day.date,
+              title: formatDate(day.date),
+              totals: v.amountsHidden ? undefined : <DayTotals rows={day.rows} />,
+              rows: combine(day.rows),
+            }))}
+          />
+        </Panel>
       )}
 
       {today.rows.length === 0 && earlier.length === 0 && (
@@ -133,31 +131,54 @@ function DayTotals({ rows }: { rows: DailyTradeRowDto[] }) {
   );
 }
 
-function TradeTable({ rows, withTime }: { rows: Line[]; withTime?: boolean }) {
+/** A day of trades. One table per panel, so every number column lines up from day to day. */
+type Group = { key: string; title?: string; totals?: ReactNode; rows: Line[] };
+
+function GroupHead({ g }: { g: Group }) {
+  return (
+    <span className="flex items-baseline justify-between gap-4 text-xs font-medium">
+      <span className="text-foreground">{g.title}</span>
+      {g.totals}
+    </span>
+  );
+}
+
+function TradeTable({ groups, withTime }: { groups: Group[]; withTime?: boolean }) {
   return (
     <>
-      {/* Phones: one compact line per trade. */}
-      <ul className="divide-y md:hidden">
-        {rows.map((r) => (
-          <li key={r.id} className="flex items-center justify-between gap-3 px-4 py-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <SideTag side={r.side} />
-              <Link href={`/symbol/${r.instrumentId}`} className="min-w-0">
-                <Ticker symbol={r.symbol} name={r.name} />
-              </Link>
-            </div>
-            <div className="flex flex-col items-end text-right">
-              <span className="num text-[13px] font-medium">
-                <Money value={r.valueNative} currency={r.currency as Ccy} decimals={2} />
-              </span>
-              <span className="num text-xs text-muted-foreground">
-                {r.qty != null && <>{formatQty(r.qty)} × </>}
-                <Money value={r.price} currency={r.currency as Ccy} decimals={2} />
-              </span>
-            </div>
-          </li>
+      {/* Phones: one compact line per trade, a dated strip per day. */}
+      <div className="md:hidden">
+        {groups.map((g) => (
+          <section key={g.key} aria-label={g.title} className="border-t first:border-t-0">
+            {g.title && (
+              <div className="border-b bg-muted/40 px-4 py-2">
+                <GroupHead g={g} />
+              </div>
+            )}
+            <ul className="divide-y">
+              {g.rows.map((r) => (
+                <li key={r.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <SideTag side={r.side} />
+                    <Link href={`/symbol/${r.instrumentId}`} className="min-w-0">
+                      <Ticker symbol={r.symbol} name={r.name} />
+                    </Link>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end text-right whitespace-nowrap">
+                    <span className="num text-[13px] font-medium">
+                      <Money value={r.valueNative} currency={r.currency as Ccy} decimals={2} />
+                    </span>
+                    <span className="num text-xs text-muted-foreground">
+                      {r.qty != null && <>{formatQty(r.qty)} × </>}
+                      <Money value={r.price} currency={r.currency as Ccy} decimals={2} />
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
         ))}
-      </ul>
+      </div>
 
       <table className="hidden w-full text-[13px] md:table">
         <thead>
@@ -170,34 +191,43 @@ function TradeTable({ rows, withTime }: { rows: Line[]; withTime?: boolean }) {
             <th className="h-9 pr-4 text-right font-medium">Value</th>
           </tr>
         </thead>
-        <tbody className="divide-y">
-          {rows.map((r) => {
-            const ccy = r.currency as Ccy;
-            return (
-              <tr key={r.id} className="transition-colors hover:bg-muted/60 [&>td]:h-13">
-                {withTime && <td className="num pl-4 text-muted-foreground">{timeOf(r.executedAt) ?? "-"}</td>}
-                <td className={withTime ? "" : "pl-4"}>
-                  <SideTag side={r.side} />
-                </td>
-                <td>
-                  <Link href={`/symbol/${r.instrumentId}`} className="inline-flex hover:underline underline-offset-4">
-                    <Ticker symbol={r.symbol} name={r.name} />
-                  </Link>
-                </td>
-                <td className="num text-right">
-                  {r.qty == null ? <span className="text-faint">-</span> : formatQty(r.qty)}
-                  {r.fills > 1 && <span className="block text-[11px] text-faint">{r.fills} fills</span>}
-                </td>
-                <td className="num text-right">
-                  <Money value={r.price} currency={ccy} decimals={2} />
-                </td>
-                <td className="num pr-4 text-right font-medium">
-                  <Money value={r.valueNative} currency={ccy} decimals={2} />
-                </td>
+        {groups.map((g) => (
+          <tbody key={g.key} className="divide-y border-t first-of-type:border-t-0">
+            {g.title && (
+              <tr className="bg-muted/40">
+                <th scope="rowgroup" colSpan={withTime ? 6 : 5} className="h-9 px-4 text-left">
+                  <GroupHead g={g} />
+                </th>
               </tr>
-            );
-          })}
-        </tbody>
+            )}
+            {g.rows.map((r) => {
+              const ccy = r.currency as Ccy;
+              return (
+                <tr key={r.id} className="transition-colors hover:bg-muted/60 [&>td]:h-13">
+                  {withTime && <td className="num pl-4 text-muted-foreground">{timeOf(r.executedAt) ?? "-"}</td>}
+                  <td className={withTime ? "" : "pl-4"}>
+                    <SideTag side={r.side} />
+                  </td>
+                  <td className="truncate">
+                    <Link href={`/symbol/${r.instrumentId}`} className="inline-flex max-w-full underline-offset-4 hover:underline">
+                      <Ticker symbol={r.symbol} name={r.name} />
+                    </Link>
+                  </td>
+                  <td className="num text-right">
+                    {r.qty == null ? <span className="text-faint">-</span> : formatQty(r.qty)}
+                    {r.fills > 1 && <span className="block text-[11px] text-faint">{r.fills} fills</span>}
+                  </td>
+                  <td className="num text-right">
+                    <Money value={r.price} currency={ccy} decimals={2} />
+                  </td>
+                  <td className="num pr-4 text-right font-medium">
+                    <Money value={r.valueNative} currency={ccy} decimals={2} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        ))}
       </table>
     </>
   );
