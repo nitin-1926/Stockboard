@@ -17,7 +17,7 @@ import { KiteLoginButton, KiteSyncButton } from "./kite-login-button";
 type View = ReturnType<typeof publicConnectionView>;
 
 const fmtDateTime = (d: Date | null) =>
-  d ? d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : null;
+  d ? d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }) : null;
 
 const STEP_HINT: Record<string, string> = {
   authorize_app: "Kite wants a one-time app approval. Use Reconnect Kite once.",
