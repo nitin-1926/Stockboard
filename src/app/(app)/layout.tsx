@@ -1,5 +1,6 @@
 import { EyeIcon, Settings2Icon, TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { Can } from "@/components/can";
@@ -188,7 +189,16 @@ const PROBLEM: Record<Extract<Banner, { owner: true }>["problem"], string> = {
 };
 
 async function ConnectionBanners() {
-  const view = await getConnectionsView();
+  // A banner is optional chrome: a failed lookup must not take every page down with it.
+  // Next's own control-flow errors (prerender postpones) still have to propagate.
+  let view: Awaited<ReturnType<typeof getConnectionsView>>;
+  try {
+    view = await getConnectionsView();
+  } catch (e) {
+    unstable_rethrow(e);
+    console.error("[banners] connections lookup failed", e);
+    return null;
+  }
   if (!view?.banners.length) return null;
   return (
     <div className="flex flex-col divide-y border-b bg-brand/8">
