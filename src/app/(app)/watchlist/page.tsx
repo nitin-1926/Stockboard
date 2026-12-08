@@ -102,7 +102,9 @@ async function Watchlist({ searchParams }: { searchParams: PageProps<"/watchlist
     return (
       <div className="flex flex-col gap-6">
         {header}
-        <EmptyState icon={EyeIcon} title="Nothing on the watchlist" className="flex-row items-center gap-3 py-6" />
+        <EmptyState icon={EyeIcon} title="Nothing on the watchlist" className="flex-row items-center gap-3 py-6">
+          Stocks you add show their move since the day you added them
+        </EmptyState>
       </div>
     );
 
