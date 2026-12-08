@@ -14,7 +14,7 @@ export function OwnerOnly() {
 /** Settings panel header: title, optional one-line description, controls on the right (wraps on mobile). */
 export function SectionHeader({ title, description, id, className, children }: { title: string; description?: ReactNode; id?: string; className?: string; children?: ReactNode }) {
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b px-4 py-3", className)}>
+    <div className={cn("flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b px-4 py-2.5", className)}>
       <div className="flex min-w-0 flex-col gap-0.5">
         <h2 id={id} className="text-sm font-semibold">
           {title}

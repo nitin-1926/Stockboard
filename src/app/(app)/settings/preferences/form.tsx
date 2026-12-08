@@ -56,7 +56,7 @@ export function SettingRow({ htmlFor, label, description, error, inline, childre
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Panel>
-      <h2 className="border-b px-4 py-3 text-sm font-semibold">{title}</h2>
+      <h2 className="flex min-h-12 items-center border-b px-4 py-2.5 text-sm font-semibold">{title}</h2>
       <div className="divide-y">{children}</div>
     </Panel>
   );
