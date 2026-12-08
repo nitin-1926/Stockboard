@@ -68,6 +68,32 @@ New entries go at the **top** of the Log section (reverse chronological).
 
 ## Log
 
+### 2026-12-08 — Verified: adding/removing a bucket stock moves only that bucket
+
+- Type: test
+- Scope: `src/lib/views/buckets.test.ts`
+- Owner request: confirm that adding or removing a stock in a bucket changes that bucket's figures and nothing else.
+
+Reasoning / RCA / research:
+    - End to end on the local app against the shared DB, on throwaway buckets (soft-deleted after): ITC added from Holdings' "Add to bucket", NHPC (fully sold) from the bucket's Add stocks, then both removed. The bucket showed ITC's cost/value and NHPC's realised −₹1,987 exactly as Holdings and Realised show them. Overview, Holdings, Realised and the other bucket kept Invested and Realised unchanged; only live price ticks moved value figures.
+    - Not a bug, but worth knowing: the page updates when the action's re-render lands. Locally that is 4–9 s because the dev server talks to Neon us-east-1 from India; production runs in the same region. Both add and remove keep their button busy until the new figures render, so there is no idle stale window. An early reading in the test looked stale only because it sampled before the re-render (and once because inline RSC scripts still contained the empty-state text).
+    - Pure test added so the guarantee stays: a follow in bucket b2 leaves b1's `real` figures equal.
+
+### 2026-12-08 — UI review pass (ui-ux-pro-max, design-taste-frontend, unslop)
+
+- Type: refactor (UI polish)
+- Scope: trades, overview, realised, watchlist/targets empty states, buckets list, settings headers, `globals.css` tokens, `ui/button.tsx`, `ui/input.tsx`, palette toggle, `not-found.tsx` (new), `(app)/layout.tsx` banners, `docs/design/SYSTEM.md`
+- Owner request: revisit every page against the three skills and fix what falls short.
+
+Reasoning / RCA / research:
+    - Method: screenshots of 18 routes in desktop light, desktop dark and phone (48 captures, live data), my own pass on desktop plus an independent unslop audit on dark/phone/settings so the second read was not anchored on mine. A code sweep found none of the classic tells (em dashes, uppercase eyebrows, glows, looping motion, italics, heavy weights), so this was polish, not a redesign.
+    - Fixed what misled or misaligned, not taste: Trades rendered one table per day, so number columns jumped from day to day; now one panel with dated group rows and fixed column widths. Overview's KPI grid repeated three hero figures (and said "Unrealized" in a "Realised" app); the India/US strip repeated the hero with one market; the chart said "Performance" over a value line that deposits move while the % is time-weighted (now "Value  x% return"). Realised showed Held/Term columns and a "₹0 / ₹0" short/long stat that are always unknown for pre-ledger lots, and an India/US filter with only India sells (`markets` added to the view).
+    - Tokens: radius scale now matches the spec (8/6/4, was 6/4.8/3.6); `--faint` raised to AA on cards (it carries real dates); dark surfaces lifted to warm graphite steps that read apart (bg 0.18, card 0.21, muted 0.25); live dot uses brand, not gain green (green means data only); one icon stroke.
+    - Phones: buttons/inputs 40px tall below md via the size variants (one place, not per call site); PanelHeader wraps, which removed the Overview's sideways scroll; trade figures no longer wrap.
+    - A failed `sync_runs` lookup in the connection banners took down the whole layout during the sweep; the banner now degrades to nothing. The catch must call `unstable_rethrow` first: a plain catch also swallowed Next's prerender postpone (`connection()` hanging-promise rejection), which the build logged and which would have frozen the banners out of the page.
+    - Rejected from the audit: hover-only add-to-bucket icon (the owner just asked for it; hover-only hides it on touch), regrouping the Daily P&L heatmap (it fills its width as history grows), hiding sharing columns on phones (sticky first column + scroll is the documented table pattern), en-IN "Sept" (correct locale output).
+    - Lesson: Prettier is not configured here (lines run to ~140); running it reformatted whole files. Reverted and re-applied edits by hand. Do not run a formatter the repo does not use.
+
 ### 2026-12-08 — Bucket page tabs (Holding / Booked / Activity / Paper) + "Add to bucket" on Holdings
 
 - Type: feature
