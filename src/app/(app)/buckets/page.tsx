@@ -81,7 +81,7 @@ async function Buckets() {
               <Delta value={headline(b).returnPct} className="text-[13px] font-medium" />
             </span>
             <span className="flex items-baseline justify-between gap-3 text-xs">
-              <span className="text-faint">
+              <span className="text-muted-foreground">
                 {b.followedCount ? members(b) : `${b.memberCount} ${b.memberCount === 1 ? "member" : "members"}`}
                 {!hidden && b.real.count > 0 && (
                   <>
