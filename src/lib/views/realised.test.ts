@@ -97,6 +97,8 @@ describe("buildRealisedView", () => {
 
   it("filters by market and outcome", () => {
     expect(view({ market: "us" }).rows.map((r) => r.id)).toEqual([U2]);
+    // Markets with sells ignore the filters: the page hides the India/US toggle when there is one.
+    expect(view({ market: "us" }).markets).toEqual(["IN", "US"]);
     expect(view({ market: "in" }).rows.map((r) => r.id)).toEqual([T1, S2]);
     expect(view({ outcome: "profit" }).rows.map((r) => r.id)).toEqual([T1, U2]);
     expect(view({ outcome: "loss" }).rows.map((r) => r.id)).toEqual([S2]);
