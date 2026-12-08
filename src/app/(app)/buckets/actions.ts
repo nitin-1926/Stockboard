@@ -134,6 +134,17 @@ export async function followStocksAction(bucketId: string, symbols: string[]): P
   });
 }
 
+/** Follow a stock the app already knows (Holdings "Add to bucket"). */
+export async function followInstrumentAction(bucketId: string, instrumentId: string): Promise<{ created: boolean } | { error: string }> {
+  const actor = await authorize("suggest");
+  if (!UUID.test(bucketId) || !UUID.test(instrumentId)) return { error: "Bad id." };
+  return expected(async () => {
+    const r = await followInstrument(actor, bucketId, instrumentId);
+    refresh(bucketId);
+    return r;
+  });
+}
+
 export async function unfollowAction(bucketId: string, instrumentId: string) {
   const actor = await requireActor();
   if (!UUID.test(bucketId) || !UUID.test(instrumentId)) throw new Error("Bad id");
