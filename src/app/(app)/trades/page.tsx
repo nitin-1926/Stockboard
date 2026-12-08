@@ -116,7 +116,7 @@ async function Trades() {
 function DayTotals({ rows }: { rows: DailyTradeRowDto[] }) {
   const t = dayTotals(rows);
   return (
-    <span className="num flex gap-4">
+    <span className="num flex gap-4 font-normal text-muted-foreground">
       {t.buy > 0 && (
         <span>
           Bought <Money value={t.buy} className="text-foreground" />
