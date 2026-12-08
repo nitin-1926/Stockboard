@@ -149,6 +149,10 @@
 }
 
 @layer base {
+  /* One stroke for every icon (lucide's default 2 reads heavy next to 13px text). */
+  svg.lucide {
+    stroke-width: 1.75;
+  }
   * {
     @apply border-border outline-ring/50;
   }
