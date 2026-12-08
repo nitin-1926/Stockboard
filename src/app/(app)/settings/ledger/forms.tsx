@@ -125,7 +125,7 @@ export function ReclassifyForm({ instrumentId, exDate }: { instrumentId: string;
     <ActionDialog
       trigger="It was a bonus"
       title="Reclassify as bonus"
-      description="The extra shares become a new lot at zero cost, dated when allotted. The original shares keep their cost and date. Holding periods and realized P&L change."
+      description="The extra shares become a new lot at zero cost, dated when allotted. The original shares keep their cost and date. Holding periods and realised P&L change."
     >
       {(close) => <ReclassifyFields instrumentId={instrumentId} exDate={exDate} onOk={close} />}
     </ActionDialog>
