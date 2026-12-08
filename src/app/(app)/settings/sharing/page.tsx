@@ -75,7 +75,7 @@ async function Sharing() {
           <InviteDialog />
         </SectionHeader>
         {grants.length === 0 ? (
-          <Empty>No one is invited yet.</Empty>
+          <Empty>No one is invited yet</Empty>
         ) : (
           <Table head={["Email", "Role", "Amounts", "Expires", "Status", ""]}>
             {grants.map((g) => (
@@ -109,7 +109,7 @@ async function Sharing() {
           <MintLinkDialog />
         </SectionHeader>
         {links.length === 0 ? (
-          <Empty>No share links yet.</Empty>
+          <Empty>No share links yet</Empty>
         ) : (
           <Table head={["Label", "Amounts", "Created", "Expires", "Last used", "Status", ""]}>
             {links.map((l) => (

@@ -72,7 +72,7 @@ async function Trades() {
           {live && <span>Live</span>}
         </PanelHeader>
         {today.rows.length === 0 ? (
-          <p className="px-4 py-6 text-[13px] text-muted-foreground">No buys or sells today.</p>
+          <p className="px-4 py-6 text-[13px] text-muted-foreground">No buys or sells today</p>
         ) : (
           <>
             {!v.amountsHidden && (

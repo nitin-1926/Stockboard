@@ -62,7 +62,7 @@ export async function ValueChart({ history, range }: { history: Promise<HistoryV
         />
       </PanelHeader>
       {pts.length < 2 ? (
-        <Quiet>Chart starts after a few days of daily snapshots.</Quiet>
+        <Quiet>Chart starts after a few days of daily snapshots</Quiet>
       ) : (
         <div className="px-2 pt-4 pb-2 sm:px-4">
           <ValueArea points={pts.map((p) => ({ date: p.date, value: p.value, index: p.index, dayPnlPct: p.dayPnlPct }))} hidden={hidden} label={label} />
@@ -122,7 +122,7 @@ export function Movers({ rows }: { rows: HoldingRowDto[] }) {
     <Panel aria-labelledby="movers">
       <PanelHeader id="movers" title="Today's movers" />
       {!moved.length ? (
-        <Quiet>No price moves yet today.</Quiet>
+        <Quiet>No price moves yet today</Quiet>
       ) : (
         <div className="flex flex-col pb-2">
           {gainers.length > 0 && (
@@ -158,7 +158,7 @@ export async function Realised() {
         </Link>
       </PanelHeader>
       {s.sells === 0 ? (
-        <Quiet>No sells in {label} yet.</Quiet>
+        <Quiet>No sells in {label} yet</Quiet>
       ) : (
         <Link href="/realised" className="block rounded-b-lg transition-colors hover:bg-muted/60">
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 px-4 py-4 sm:grid-cols-4">
@@ -213,7 +213,7 @@ export async function Allocation() {
         {v.canManage && v.unclassified.length > 0 && <ClassifySectors />}
       </PanelHeader>
       {!holdings.length ? (
-        <Quiet>Weights appear once holdings have a price.</Quiet>
+        <Quiet>Weights appear once holdings have a price</Quiet>
       ) : (
         <div className="flex flex-col pb-3">
           <SubHead>Holdings</SubHead>

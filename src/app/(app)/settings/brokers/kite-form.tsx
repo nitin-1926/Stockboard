@@ -58,7 +58,7 @@ export function KiteCredentials({ credentialsSet, children }: { credentialsSet: 
             {state.error}
           </p>
         ) : (
-          <p className="text-xs text-faint">Encrypted at rest, never shown again.</p>
+          <p className="text-xs text-faint">Encrypted at rest, never shown again</p>
         )}
         <div className="ml-auto flex items-center gap-2">
           <Button type="button" variant="ghost" onClick={() => setOpen(false)}>

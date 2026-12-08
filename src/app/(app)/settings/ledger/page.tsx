@@ -135,9 +135,9 @@ function Events({ v }: { v: LedgerView }) {
       </SectionHeader>
 
       {!sel ? (
-        <Muted>Choose an instrument to see its entries.</Muted>
+        <Muted>Choose an instrument to see its entries</Muted>
       ) : v.events.length === 0 ? (
-        <Muted>No entries for {sel.symbol}.</Muted>
+        <Muted>No entries for {sel.symbol}</Muted>
       ) : (
         <div className="relative overflow-x-auto">
           <table className="w-full text-[13px]" aria-label={`${sel.symbol} entries`}>
