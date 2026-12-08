@@ -103,32 +103,28 @@ function Hero({ view }: { view: HoldingsView }) {
       </dl>
       <p className="mt-3 flex flex-wrap gap-x-3 text-xs text-faint">
         <span>{t.priceAsOf ? `Prices as of ${formatAsOf(t.priceAsOf)}` : "No prices yet"}</span>
+        {hidden && <span className="num">{t.pricedCount} holdings</span>}
         {view.fx && <span className="num">USD/INR {view.fx.usdInr.toFixed(2)}</span>}
       </p>
     </section>
   );
 }
 
-/** Hide-amounts viewers get returns only: the view already redacted every amount. */
+/**
+ * What the hero doesn't already say (value, today and total P&L live there). Hide-amounts
+ * viewers get returns only, all of which the hero shows, so they get no panel.
+ */
 function Kpis({ view, margins }: { view: HoldingsView; margins: MarginsView | null }) {
+  if (view.amountsHidden) return null;
   const t = view.totals.all;
-  const stats: [string, ReactNode][] = view.amountsHidden
-    ? [
-        ["Return", <Delta key="r" value={t.returnPct} />],
-        ["Today", <Delta key="d" value={t.dayChangePct} />],
-        ["Holdings", t.pricedCount],
-      ]
-    : [
-        ["Invested", <Money key="i" value={t.investedInr} />],
-        ["Current value", <Money key="v" value={t.valueInr} />],
-        ["Unrealized P&L", <Delta key="p" value={t.pnlInr} kind="money" />],
-        ["Day's P&L", <Delta key="d" value={t.dayChangeInr} kind="money" />],
-        ["Holdings", t.pricedCount],
-        margins?.cash != null ? ["Available cash", <Money key="c" value={margins.cash} />] : ["Return", <Delta key="r" value={t.returnPct} />],
-      ];
+  const stats: [string, ReactNode][] = [
+    ["Invested", <Money key="i" value={t.investedInr} />],
+    ["Holdings", t.pricedCount],
+    ...(margins?.cash != null ? [["Available cash", <Money key="c" value={margins.cash} />] as [string, ReactNode]] : []),
+  ];
   return (
     <Panel aria-label="Key figures" className="overflow-hidden">
-      <dl className={cn("grid gap-px bg-border", view.amountsHidden ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3")}>
+      <dl className={cn("grid gap-px bg-border", stats.length === 3 ? "grid-cols-3" : "grid-cols-2")}>
         {stats.map(([label, value]) => (
           <Stat key={label} label={label} className="bg-card px-4 py-3">
             {value}
