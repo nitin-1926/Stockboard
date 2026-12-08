@@ -45,8 +45,14 @@ export async function ValueChart({ history, range }: { history: Promise<HistoryV
         id="perf"
         title={
           <span className="flex items-baseline gap-2.5">
-            Performance
-            {pts.length > 1 && <Delta value={series.summary.returnPct} className="text-[13px] font-medium" />}
+            {/* Owners see value (new money moves it); the % is the time-weighted return, which it doesn't. */}
+            {hidden ? "Performance" : "Value"}
+            {pts.length > 1 && (
+              <span className="flex items-baseline gap-1.5" title="Time-weighted return over this range, new money excluded">
+                <Delta value={series.summary.returnPct} className="text-[13px] font-medium" />
+                {!hidden && <span className="text-xs font-normal text-faint">return</span>}
+              </span>
+            )}
           </span>
         }
       >
