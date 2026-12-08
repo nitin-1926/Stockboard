@@ -8,7 +8,7 @@ export function Panel({ className, ...props }: ComponentProps<"section">) {
 
 export function PanelHeader({ title, id, children, className }: { title: ReactNode; id?: string; children?: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex min-h-12 items-center justify-between gap-3 border-b px-4 py-2.5", className)}>
+    <div className={cn("flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-4 py-2.5", className)}>
       <h2 id={id} className="text-sm font-semibold">
         {title}
       </h2>
