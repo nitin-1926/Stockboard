@@ -355,6 +355,22 @@ describe("followed stocks", () => {
     expect(d.activity.some((a) => a.id === "bo")).toBe(false);
   });
 
+  it("following or unfollowing a stock moves only that bucket's figures", () => {
+    // b2 follows F; b1 (explicit lots of A and S) must read the same with or without that follow.
+    const b2 = { id: "b2", name: "Other", description: null, color: "chart-2" as const, createdBy: "owner@x.com" };
+    const plain = base({ buckets: [base().buckets[0], b2] });
+    const withFollow = base({
+      buckets: [base().buckets[0], b2],
+      follows: [{ ...follow, bucketId: "b2" }],
+      followedLots: { F: lotsOf(trades) },
+      instruments: { ...base().instruments, F: inst("F", 180) },
+    });
+    const card = (inputs: BucketsInputs, id: string) => buildBucketsView(inputs, owner).buckets.find((b) => b.id === id)!;
+    expect(card(withFollow, "b1").real).toEqual(card(plain, "b1").real);
+    expect(card(withFollow, "b2").real).toMatchObject({ costInr: 750, realizedInr: 1250 });
+    expect(card(plain, "b2").real).toMatchObject({ count: 0, costInr: 0, realizedInr: 0 });
+  });
+
   it("a followed stock with no trades yet is listed but has no row", () => {
     const d = buildBucketDetail(followed(trades, { followedLots: {} }), owner, "b1")!;
     expect(d.followed.map((f) => f.symbol)).toEqual(["F"]);
