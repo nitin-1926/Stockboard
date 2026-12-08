@@ -89,7 +89,7 @@ async function Buckets() {
                   </>
                 )}
               </span>
-              <Alphas b={b} />
+              <Alphas b={b} labeled />
             </span>
           </Link>
         )}
@@ -114,13 +114,14 @@ function Name({ b, plain = false }: { b: BucketCard; plain?: boolean }) {
   );
 }
 
-function Alphas({ b }: { b: BucketCard }) {
+/** `labeled`: phone rows have no column header, so each figure names its index. */
+function Alphas({ b, labeled = false }: { b: BucketCard; labeled?: boolean }) {
   if (!b.alpha.length) return <Money value={null} />;
   return (
     <span className="inline-flex flex-col items-end gap-0.5">
       {b.alpha.map((a) => (
         <span key={a.market} className="inline-flex items-baseline gap-1.5" title={`vs ${a.label}`}>
-          {b.alpha.length > 1 && <span className="text-xs text-faint">{a.label}</span>}
+          {(labeled || b.alpha.length > 1) && <span className="text-xs text-faint">{labeled ? `vs ${a.label}` : a.label}</span>}
           <AlphaFigure a={a} />
         </span>
       ))}
