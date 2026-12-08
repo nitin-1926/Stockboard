@@ -180,11 +180,19 @@ function TradeTable({ groups, withTime }: { groups: Group[]; withTime?: boolean 
         ))}
       </div>
 
-      <table className="hidden w-full text-[13px] md:table">
+      <table className="hidden w-full table-fixed text-[13px] md:table">
+        <colgroup>
+          {withTime && <col className="w-24" />}
+          <col className={withTime ? "w-20" : "w-24"} />
+          <col />
+          <col className="w-28" />
+          <col className="w-36" />
+          <col className="w-40" />
+        </colgroup>
         <thead>
           <tr className="border-b text-xs text-muted-foreground">
-            {withTime && <th className="h-9 w-24 pl-4 text-left font-medium">Time</th>}
-            <th className={`h-9 w-20 text-left font-medium ${withTime ? "" : "pl-4"}`}>Side</th>
+            {withTime && <th className="h-9 pl-4 text-left font-medium">Time</th>}
+            <th className={`h-9 text-left font-medium ${withTime ? "" : "pl-4"}`}>Side</th>
             <th className="h-9 text-left font-medium">Instrument</th>
             <th className="h-9 text-right font-medium">Qty</th>
             <th className="h-9 text-right font-medium">Avg price</th>
