@@ -164,7 +164,7 @@ async function Realised({ searchParams }: { searchParams: PageProps<"/realised">
             </h2>
             <DataTable
               caption="Sells"
-              columns={sellColumns(hidden)}
+              columns={sellColumns(hidden, v.rows.some((r) => r.term !== "unknown"))}
               rows={v.rows}
               rowKey={(r) => r.id}
               sort={{ key: "date", dir: "desc" }}
@@ -283,7 +283,8 @@ function stockColumns(hidden: boolean): Column<RealisedStockDto>[] {
   ];
 }
 
-function sellColumns(hidden: boolean): Column<RealisedRowDto>[] {
+/** Held and Term only when some sell has a known holding period, else two columns of dashes. */
+function sellColumns(hidden: boolean, withTerm: boolean): Column<RealisedRowDto>[] {
   const num = (c: Omit<Column<RealisedRowDto>, "align">): Column<RealisedRowDto> => ({ ...c, align: "right" });
   return [
     { key: "date", header: "Date", className: "w-28 whitespace-nowrap", cell: (r) => <span className="num text-muted-foreground">{formatDate(r.date)}</span> },
@@ -305,8 +306,12 @@ function sellColumns(hidden: boolean): Column<RealisedRowDto>[] {
     num({ key: "avg", header: "Avg cost", cell: (r) => <Money value={r.avgCost} currency={r.currency} decimals={2} /> }),
     num({ key: "price", header: "Sell price", cell: (r) => <Money value={r.sellPrice} currency={r.currency} decimals={2} /> }),
     num({ key: "pnl", header: "P&L", cell: (r) => <Pnl inr={r.pnlInr} pct={r.pnlPct} hidden={hidden} /> }),
-    num({ key: "held", header: "Held", cell: (r) => <span className="text-muted-foreground"><Held days={r.holdingDays} /></span> }),
-    num({ key: "term", header: "Term", cell: (r) => <TermTag term={r.term} /> }),
+    ...(withTerm
+      ? [
+          num({ key: "held", header: "Held", cell: (r) => <span className="text-muted-foreground"><Held days={r.holdingDays} /></span> }),
+          num({ key: "term", header: "Term", cell: (r) => <TermTag term={r.term} /> }),
+        ]
+      : []),
   ];
 }
 
