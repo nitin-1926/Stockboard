@@ -13,7 +13,9 @@ import { type Column, DataTable, type SortDir } from "@/components/tables/data-t
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { can, requireActor } from "@/lib/auth/access";
+import { type BucketChip } from "@/lib/views/buckets";
 import { getHoldingsView, type HoldingRowDto } from "@/lib/views/holdings";
+import { AddToBucket } from "../buckets/controls";
 
 // Table state lives in the URL (?market=in|us&bucket=<id>&sort=<key>&dir=asc|desc&ccy=usd), so
 // it is shareable and survives reload. Defaults are omitted from links to keep URLs clean.
@@ -136,6 +138,8 @@ async function Holdings({ searchParams }: { searchParams: PageProps<"/holdings">
     });
   const bucketName = view.buckets.find((b) => b.id === s.bucket)?.name;
 
+  // Owner and contributors put stocks in buckets; viewers only read.
+  const canFollow = can(actor, "suggest");
   const num = (c: Omit<Column<HoldingRowDto>, "align">): Column<HoldingRowDto> => ({ ...c, align: "right" });
   const columns: Column<HoldingRowDto>[] = [
     {
@@ -182,6 +186,9 @@ async function Holdings({ searchParams }: { searchParams: PageProps<"/holdings">
       mobileSort: hidden,
       cell: (r) => <Percent value={r.weightPct} decimals={1} className="text-muted-foreground" />,
     }),
+    ...(canFollow
+      ? [{ key: "bucket", header: "", className: "w-10", cell: (r: HoldingRowDto) => <BucketButton r={r} buckets={view.buckets} /> }]
+      : []),
   ];
 
   const totals = view.totals[s.market === "all" ? "all" : s.market === "in" ? "IN" : "US"];
@@ -255,7 +262,16 @@ async function Holdings({ searchParams }: { searchParams: PageProps<"/holdings">
           rowKey={(r) => r.instrumentId}
           sort={{ key: s.sort, dir: s.dir }}
           hrefFor={(k, d) => href({ ...s, sort: k, dir: d })}
-          mobileRow={(r) => <MobileRow r={r} usd={usd} hidden={hidden} />}
+          mobileRow={(r) =>
+            canFollow ? (
+              <div className="flex items-center pr-1">
+                <MobileRow r={r} usd={usd} hidden={hidden} />
+                <BucketButton r={r} buckets={view.buckets} />
+              </div>
+            ) : (
+              <MobileRow r={r} usd={usd} hidden={hidden} />
+            )
+          }
         />
       )}
     </div>
@@ -326,10 +342,14 @@ function PnlCell({ r, usd, hidden }: { r: HoldingRowDto; usd: boolean; hidden: b
   );
 }
 
+function BucketButton({ r, buckets }: { r: HoldingRowDto; buckets: BucketChip[] }) {
+  return <AddToBucket instrumentId={r.instrumentId} symbol={r.symbol} buckets={buckets} inBuckets={r.bucketIds} />;
+}
+
 function MobileRow({ r, usd, hidden }: { r: HoldingRowDto; usd: boolean; hidden: boolean }) {
   const value = pick(r, usd, r.valueNative, r.valueInr);
   return (
-    <Link href={`/symbol/${r.instrumentId}`} className="flex flex-col gap-1.5 px-4 py-3 active:bg-muted/60">
+    <Link href={`/symbol/${r.instrumentId}`} className="flex min-w-0 flex-1 flex-col gap-1.5 px-4 py-3 active:bg-muted/60">
       <div className="flex items-start justify-between gap-4">
         <span className="flex min-w-0 items-center gap-2">
           <Ticker symbol={r.symbol} name={r.name} />

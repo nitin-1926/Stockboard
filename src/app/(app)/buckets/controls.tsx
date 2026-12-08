@@ -1,9 +1,11 @@
 "use client";
 
-import { ChartLineIcon, Loader2Icon, PencilIcon, PlusIcon, SearchIcon, Settings2Icon, Trash2Icon, XIcon } from "lucide-react";
+import { ChartLineIcon, CheckIcon, FolderPlusIcon, Loader2Icon, PencilIcon, PlusIcon, SearchIcon, Settings2Icon, Trash2Icon, XIcon } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useActionState, useEffect, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
+import { toast } from "sonner";
 import { BucketSwatch } from "@/components/chip";
 import { formatDate, formatMoney } from "@/components/money";
 import { Button } from "@/components/ui/button";
@@ -16,20 +18,28 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { BucketColor } from "@/db/schema/buckets";
 import type { SearchHit } from "@/lib/market/search";
 import { PAPER_NOTIONAL_INR } from "@/lib/returns/aggregate";
 import { cn } from "@/lib/utils";
-import type { LotOption, WatchOption } from "@/lib/views/buckets";
+import type { BucketChip, LotOption, WatchOption } from "@/lib/views/buckets";
 import { AddSymbol } from "../watchlist/controls";
 import {
   addMemberAction,
   archiveBucketAction,
   type BucketFormResult,
   createBucketAction,
+  followInstrumentAction,
   followStocksAction,
   removeMemberAction,
   unfollowAction,
@@ -488,3 +498,63 @@ export function RemoveMember({ bucketId, memberId, label }: { bucketId: string; 
   );
 }
 
+/**
+ * Holdings row: follow this stock in a bucket (every past and future trade counts there).
+ * Buckets it is already in show ticked; leaving one happens on the bucket's page.
+ */
+export function AddToBucket({
+  instrumentId,
+  symbol,
+  buckets,
+  inBuckets,
+}: {
+  instrumentId: string;
+  symbol: string;
+  buckets: BucketChip[];
+  inBuckets: string[];
+}) {
+  const [pending, start] = useTransition();
+  function follow(b: BucketChip) {
+    start(async () => {
+      const r = await followInstrumentAction(b.id, instrumentId);
+      if ("error" in r) toast.error(r.error);
+      else toast.success(r.created ? `${symbol} added to ${b.name}` : `${symbol} is already in ${b.name}`);
+    });
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-10 text-faint hover:text-foreground md:size-7"
+          aria-label={`Add ${symbol} to a bucket`}
+          title="Add to bucket"
+          disabled={pending}
+        >
+          {pending ? <Loader2Icon className="animate-spin motion-reduce:animate-none" aria-hidden /> : <FolderPlusIcon aria-hidden />}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuLabel className="text-xs text-faint">Add {symbol} to</DropdownMenuLabel>
+        {buckets.map((b) => {
+          const added = inBuckets.includes(b.id);
+          return (
+            <DropdownMenuItem key={b.id} disabled={added} onSelect={() => follow(b)}>
+              <BucketSwatch color={b.color} />
+              <span className="min-w-0 flex-1 truncate">{b.name}</span>
+              {added && <CheckIcon aria-label="Already in" />}
+            </DropdownMenuItem>
+          );
+        })}
+        {buckets.length > 0 && <DropdownMenuSeparator />}
+        <DropdownMenuItem asChild>
+          <Link href="/buckets">
+            <PlusIcon aria-hidden />
+            New bucket…
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
