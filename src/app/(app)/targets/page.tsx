@@ -136,7 +136,7 @@ async function Targets({ searchParams }: { searchParams: PageProps<"/targets">["
         title="Targets"
         actions={
           <>
-            {view.canReevaluate && <ReevaluateButton />}
+            {view.canReevaluate && all.length > 0 && <ReevaluateButton />}
             {view.canCreate && view.instruments.length > 0 && (
               <TargetEditor instruments={view.instruments}>
                 <Button className="h-10 md:h-8">
