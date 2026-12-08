@@ -149,7 +149,7 @@ async function MarketStatus() {
             aria-hidden
             className={cn(
               "size-1.5 rounded-full",
-              m.open ? "animate-live bg-gain" : "bg-faint",
+              m.open ? "animate-live bg-brand" : "bg-faint",
             )}
           />
           {m.label}
