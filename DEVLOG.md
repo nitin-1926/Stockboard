@@ -68,6 +68,19 @@ New entries go at the **top** of the Log section (reverse chronological).
 
 ## Log
 
+### 2026-12-08 — Bucket page tabs (Holding / Booked / Activity / Paper) + "Add to bucket" on Holdings
+
+- Type: feature
+- Scope: `src/app/(app)/buckets/[id]/page.tsx`, `src/components/view-tabs.tsx` (new), `src/lib/views/buckets.ts` (+ test), `src/app/(app)/buckets/{actions.ts,controls.tsx}`, `src/app/(app)/holdings/page.tsx`
+- Owner request: add any holding to any bucket from Holdings; on a bucket, keep activity collapsed and split the view into tabs (current holdings, booked, etc.) for easier reading.
+
+Reasoning / RCA / research:
+    - Tabs replace the flat Members + Activity sections: Holding (open positions, default), Booked (sells with realised P&L), Activity (every trade, only when asked for), Paper. Empty tabs are dropped. Client tabs over server-rendered panels (radix primitive styled like Segmented), not URL state: switching is instant and the picked tab survives the 30 s live refresh and Sync. The chart moved below the tabs so the tables show without scrolling.
+    - Holding shows unrealised P&L on the shares still held, not the stock's total return: total included booked profit, which would count twice next to Booked. Added `unrealizedInr`/`unrealizedPct` to stock rows (redacted with the other amounts) and `unrealizedPct` to lot rows.
+    - Booked is per sell (date, qty, price, realised), not per stock: a partial sell of a stock still held is booked profit too and would vanish in a per-stock "sold" list.
+    - Holdings "Add to bucket" follows the stock (all past and future trades), same as the bucket's Add stocks, via a new id-based action (`followInstrumentAction`, `suggest` permission). Buckets already holding it show ticked and disabled; removal stays on the bucket page behind its confirm, so a stray click can't drop a stock. Hidden for viewers.
+    - Known gap: an explicit lot member that is fully sold has no row now (its sell shows in Booked), so its remove button is gone. Rare; add a remove control in Booked if it comes up.
+
 ### 2026-12-07 — "Sync now" in the header for everyone
 
 - Type: feature
