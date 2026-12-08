@@ -49,7 +49,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
         <ValueChart history={history} range={range} />
       </Suspense>
 
-      <div className="grid gap-6 md:grid-cols-2">
+      <div className="grid gap-6 md:grid-cols-2 md:items-start">
         <Movers rows={view.rows} />
         <Suspense fallback={<Skeleton className="h-96 rounded-lg" />}>
           <Allocation />
