@@ -56,7 +56,8 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
         </Suspense>
       </div>
 
-      <Markets view={view} owner={owner} />
+      {/* The split only says something once both markets hold stocks; with one it repeats the hero. */}
+      {view.totals.IN.count > 0 && view.totals.US.count > 0 && <Markets view={view} owner={owner} />}
 
       <Suspense fallback={<Skeleton className="h-[8.5rem] rounded-lg" />}>
         <Realised />
